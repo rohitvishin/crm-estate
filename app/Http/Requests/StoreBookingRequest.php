@@ -2,7 +2,10 @@
 
 namespace App\Http\Requests;
 
+use App\Support\PaymentPercentage;
+use App\Support\SingleOrganization;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
 
@@ -31,14 +34,19 @@ class StoreBookingRequest extends FormRequest
 
     public function rules(): array
     {
-        $organizationId = app(\App\Support\SingleOrganization::class)->id();
+        $organizationId = app(SingleOrganization::class)->id();
         $phonePattern = '/^(?=.*[0-9])[0-9+() .-]{7,20}$/';
 
         return [
             'idempotency_key' => ['required', 'string', 'size:64'],
             'project_id' => ['required', 'integer', Rule::exists('projects', 'id')->where('organization_id', $organizationId)],
             'unit_id' => ['required', 'integer', Rule::exists('units', 'id')->where('organization_id', $organizationId)],
-            'payment_scheme_id' => ['required', 'integer', Rule::exists('payment_schemes', 'id')->where('organization_id', $organizationId)->where('is_active', true)],
+            'payment_scheme_id' => [
+                'required',
+                'integer',
+                Rule::exists('payment_schemes', 'id')->where('organization_id', $organizationId)
+                    ->where('is_active', true)->where('is_current', true),
+            ],
             'jodi_unit_id' => ['nullable', 'required_if:is_jodi_booking,1', 'different:unit_id', 'integer', Rule::exists('units', 'id')->where('organization_id', $organizationId)],
             'is_jodi_booking' => ['nullable', 'boolean'],
             'funding_source' => ['nullable', 'string', 'max:100'],
@@ -104,26 +112,28 @@ class StoreBookingRequest extends FormRequest
                 return;
             }
 
-            $organizationId = app(\App\Support\SingleOrganization::class)->id();
+            $organizationId = app(SingleOrganization::class)->id();
             if ($this->boolean('is_jodi_booking')) {
                 $validator->errors()->add('is_jodi_booking', 'Combined-unit booking is not configured for this inventory model.');
+
                 return;
             }
-            $unit = \Illuminate\Support\Facades\DB::table('units')->where('organization_id', $organizationId)
+            $unit = DB::table('units')->where('organization_id', $organizationId)
                 ->where('project_id', $this->input('project_id'))->where('id', $this->input('unit_id'))->first();
             if (! $unit) {
                 $validator->errors()->add('unit_id', 'The selected unit does not belong to the selected project.');
             }
 
-            $scheme = \Illuminate\Support\Facades\DB::table('payment_schemes')->where('organization_id', $organizationId)
-                ->where('id', $this->input('payment_scheme_id'))->where('is_active', true)
+            $scheme = DB::table('payment_schemes')->where('organization_id', $organizationId)
+                ->where('id', $this->input('payment_scheme_id'))->where('is_active', true)->where('is_current', true)
                 ->where(fn ($query) => $query->whereNull('project_id')->orWhere('project_id', $this->input('project_id')))->exists();
             if (! $scheme) {
                 $validator->errors()->add('payment_scheme_id', 'The selected payment scheme is not active for this project.');
+
                 return;
             }
 
-            $milestones = \Illuminate\Support\Facades\DB::table('payment_scheme_milestones')
+            $milestones = DB::table('payment_scheme_milestones')
                 ->where('organization_id', $organizationId)->where('payment_scheme_id', $this->input('payment_scheme_id'))
                 ->orderBy('sequence_number')->get();
             if ($milestones->isEmpty()) {
@@ -133,6 +143,12 @@ class StoreBookingRequest extends FormRequest
                 if (! in_array($milestone->calculation_type, ['percentage', 'fixed', 'fixed_amount'], true)) {
                     $validator->errors()->add('payment_scheme_id', 'The selected payment scheme contains an unsupported calculation rule.');
                     break;
+                }
+                if ($milestones->every(fn ($milestone) => $milestone->calculation_type === 'percentage')) {
+                    $totalBasisPoints = PaymentPercentage::totalBasisPoints($milestones->pluck('percentage'));
+                    if ($totalBasisPoints !== 1_000_000) {
+                        $validator->errors()->add('payment_scheme_id', 'The selected payment scheme milestones must total exactly 100.0000%.');
+                    }
                 }
                 if ($milestone->calculation_type === 'percentage' && ($milestone->percentage === null || $milestone->percentage < 0 || $milestone->percentage > 100)) {
                     $validator->errors()->add('payment_scheme_id', 'The selected payment scheme contains an invalid percentage.');
@@ -146,7 +162,7 @@ class StoreBookingRequest extends FormRequest
 
             $jodiUnitId = $this->input('jodi_unit_id');
             if ($jodiUnitId) {
-                $jodiUnit = \Illuminate\Support\Facades\DB::table('units')->where('organization_id', $organizationId)
+                $jodiUnit = DB::table('units')->where('organization_id', $organizationId)
                     ->where('project_id', $this->input('project_id'))->where('id', $jodiUnitId)->exists();
                 if (! $jodiUnit) {
                     $validator->errors()->add('jodi_unit_id', 'The related unit must belong to the selected project.');

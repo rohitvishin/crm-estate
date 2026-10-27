@@ -2,10 +2,12 @@
 
 namespace Tests\Feature;
 
-use App\Services\BookingPricingService;
 use App\Models\User;
+use App\Services\BookingPricingService;
+use Database\Seeders\UserSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
 class NewBookingTest extends TestCase
@@ -28,7 +30,9 @@ class NewBookingTest extends TestCase
     public function test_sales_users_can_access_booking_screen_but_accounts_cannot_create_bookings(): void
     {
         $sales = User::factory()->create(['status' => 'active', 'role_id' => DB::table('roles')->where('slug', 'sales')->value('id')]);
-        $this->actingAs($sales)->get(route('bookings.create'))->assertOk();
+        $this->actingAs($sales)->get(route('bookings.create'))->assertOk()
+            ->assertSee("document.querySelectorAll('.section-head').forEach(button => {", false)
+            ->assertSee("button.setAttribute('aria-expanded', String(isOpen))", false);
 
         $accounts = User::factory()->create(['status' => 'active', 'role_id' => DB::table('roles')->where('slug', 'accounts')->value('id')]);
         $this->actingAs($accounts)->get(route('bookings.create'))->assertForbidden();
@@ -51,16 +55,16 @@ class NewBookingTest extends TestCase
             'role' => 'administrator',
         ]]);
 
-        $this->seed(\Database\Seeders\UserSeeder::class);
+        $this->seed(UserSeeder::class);
 
         $user = User::query()->where('email', 'crm-admin@example.test')->firstOrFail();
         $originalHash = $user->password;
         $this->assertSame('CRM Administrator', $user->name);
         $this->assertSame('administrator', $user->role->slug);
-        $this->assertTrue(\Illuminate\Support\Facades\Hash::check('temporary-seed-password', $originalHash));
+        $this->assertTrue(Hash::check('temporary-seed-password', $originalHash));
 
         config(['crm.seed_user.password' => 'different-seed-password']);
-        $this->seed(\Database\Seeders\UserSeeder::class);
+        $this->seed(UserSeeder::class);
 
         $this->assertSame($originalHash, $user->fresh()->password);
     }
@@ -88,6 +92,11 @@ class NewBookingTest extends TestCase
         DB::table('payment_scheme_milestones')->insert([
             'organization_id' => $organizationId, 'payment_scheme_id' => $schemeId, 'name' => 'Booking',
             'sequence_number' => 1, 'calculation_type' => 'percentage', 'percentage' => '10.0000',
+            'tax_rate' => '0.0000', 'created_at' => now(),
+        ]);
+        DB::table('payment_scheme_milestones')->insert([
+            'organization_id' => $organizationId, 'payment_scheme_id' => $schemeId, 'name' => 'Completion',
+            'sequence_number' => 2, 'calculation_type' => 'percentage', 'percentage' => '90.0000',
             'tax_rate' => '0.0000', 'created_at' => now(), 'updated_at' => now(),
         ]);
 
@@ -103,7 +112,7 @@ class NewBookingTest extends TestCase
                 'pan_number' => 'FGHIJ5678K',
             ]],
             'pricing' => [
-                'agreement_value' => '100000.00', 'tds_amount' => '1000.00', 'gst_amount' => '5000.00',
+                'agreement_value' => '100000.01', 'tds_amount' => '1000.00', 'gst_amount' => '5000.00',
                 'other_charges' => '300.00', 'other_charges_gst' => '30.00', 'stamp_duty_percentage' => '5.0000',
             ],
             'payments' => [
@@ -120,13 +129,18 @@ class NewBookingTest extends TestCase
 
         $this->assertDatabaseHas('bookings', [
             'id' => $bookingId, 'organization_id' => $organizationId, 'unit_id' => $unitId,
-            'display_agreement_value' => '110330.00', 'tds_amount' => '1000.00', 'is_registered' => 1,
+            'display_agreement_value' => '110330.01', 'tds_amount' => '1000.00', 'is_registered' => 1,
         ]);
-        $this->get(route('bookings.show', $bookingId))->assertOk()->assertSee('As agreed');
+        $this->get(route('bookings.show', $bookingId))
+            ->assertOk()
+            ->assertSee('As agreed')
+            ->assertSee('aria-label="Workspace navigation"', false)
+            ->assertSee('class="nav-link active" href="'.route('bookings.create').'"', false);
         $this->assertDatabaseCount('booking_applicants', 2);
         $this->assertDatabaseCount('booking_initial_payments', 2);
         $this->assertDatabaseHas('booking_initial_payments', ['booking_id' => $bookingId, 'status' => 'pending']);
         $this->assertDatabaseHas('booking_payment_schedules', ['booking_id' => $bookingId, 'principal_amount' => '10000.00']);
+        $this->assertDatabaseHas('booking_payment_schedules', ['booking_id' => $bookingId, 'principal_amount' => '90000.01']);
         $this->assertDatabaseHas('units', ['id' => $unitId, 'status' => 'reserved']);
         $this->assertDatabaseHas('channel_partners', ['agent_name' => 'Kiran Broker', 'contact_number' => '+91 9876543213']);
 
@@ -170,6 +184,7 @@ class NewBookingTest extends TestCase
     {
         $user = User::factory()->create(['status' => 'active', 'role_id' => DB::table('roles')->where('slug', 'sales')->value('id')]);
         $this->actingAs($user);
+
         return (int) DB::table('organizations')->value('id');
     }
 }

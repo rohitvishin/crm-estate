@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Http\Requests\StoreBookingRequest;
 use App\Models\Booking;
 use App\Models\BookingApplicant;
 use App\Models\BookingPaymentSchedule;
@@ -9,7 +10,7 @@ use App\Models\ChannelPartner;
 use App\Models\Customer;
 use App\Models\CustomerDocument;
 use App\Models\Unit;
-use App\Http\Requests\StoreBookingRequest;
+use App\Support\PaymentPercentage;
 use App\Support\SingleOrganization;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -59,8 +60,9 @@ class BookingCreationService
                 }
 
                 $scheme = DB::table('payment_schemes')->where('organization_id', $organizationId)
-                    ->where('id', $data['payment_scheme_id'])->where('is_active', true)
+                    ->where('id', $data['payment_scheme_id'])->where('is_active', true)->where('is_current', true)
                     ->where(fn ($query) => $query->whereNull('project_id')->orWhere('project_id', $data['project_id']))
+                    ->lockForUpdate()
                     ->first();
                 if (! $scheme) {
                     throw ValidationException::withMessages(['payment_scheme_id' => 'The selected payment scheme does not apply to this project.']);
@@ -162,6 +164,7 @@ class BookingCreationService
                 return (int) $existing;
             }
         }
+
         return ChannelPartner::query()->create([
             'organization_id' => $organizationId, 'agent_name' => $partner['agent_name'], 'firm_name' => $partner['firm_name'] ?? null,
             'contact_number' => $partner['contact_number'] ?? null, 'email' => $partner['email'] ?? null,
@@ -197,19 +200,34 @@ class BookingCreationService
                 'file_path' => $path, 'verification_status' => 'pending', 'uploaded_by' => $userId,
             ]);
         }
+
         return $customerId;
     }
 
     private function createInstallments(int $organizationId, int $bookingId, int $schemeId, string $agreementValue): void
     {
         $milestones = DB::table('payment_scheme_milestones')->where('organization_id', $organizationId)
-            ->where('payment_scheme_id', $schemeId)->orderBy('sequence_number')->get();
+            ->where('payment_scheme_id', $schemeId)->orderBy('sequence_number')->lockForUpdate()->get();
+        $percentageMilestones = $milestones->where('calculation_type', 'percentage')->values();
+        $allPercentagesTotal = PaymentPercentage::totalBasisPoints($percentageMilestones->pluck('percentage'));
+        $reconcilePercentages = $percentageMilestones->count() === $milestones->count()
+            && $allPercentagesTotal === 1_000_000;
+        $cumulativePercentageBasisPoints = 0;
+        $allocatedPrincipalCents = 0;
+
         foreach ($milestones as $milestone) {
-            $principal = match ($milestone->calculation_type) {
-                'percentage' => $this->percentageAmount($agreementValue, $milestone->percentage ?? 0),
-                'fixed', 'fixed_amount' => $milestone->fixed_amount ?? '0.00',
-                default => '0.00',
-            };
+            if ($reconcilePercentages) {
+                $cumulativePercentageBasisPoints += PaymentPercentage::toBasisPoints((string) $milestone->percentage);
+                $targetPrincipalCents = $this->percentageAmountInBasisPoints($agreementValue, $cumulativePercentageBasisPoints);
+                $principal = $this->pricing->fromCents($targetPrincipalCents - $allocatedPrincipalCents);
+                $allocatedPrincipalCents = $targetPrincipalCents;
+            } else {
+                $principal = match ($milestone->calculation_type) {
+                    'percentage' => $this->percentageAmount($agreementValue, $milestone->percentage ?? 0),
+                    'fixed', 'fixed_amount' => $milestone->fixed_amount ?? '0.00',
+                    default => '0.00',
+                };
+            }
             $tax = $this->percentageAmount((string) $principal, $milestone->tax_rate ?? 0);
             BookingPaymentSchedule::query()->create([
                 'organization_id' => $organizationId, 'booking_id' => $bookingId, 'payment_scheme_milestone_id' => $milestone->id,
@@ -226,8 +244,20 @@ class BookingCreationService
     {
         $base = $this->pricing->toCents($amount);
         $rate = (int) round(((float) $percentage) * 10000);
+
+        return $this->pricing->fromCents($this->percentageAmountInRate($base, $rate));
+    }
+
+    private function percentageAmountInBasisPoints(string|float $amount, int $basisPoints): int
+    {
+        return $this->percentageAmountInRate($this->pricing->toCents($amount), $basisPoints);
+    }
+
+    private function percentageAmountInRate(int $base, int $rate): int
+    {
         $cents = intdiv($base, 1_000_000) * $rate + intdiv((($base % 1_000_000) * $rate) + 500_000, 1_000_000);
-        return $this->pricing->fromCents($cents);
+
+        return $cents;
     }
 
     private function sumAmounts(string $left, string $right): string

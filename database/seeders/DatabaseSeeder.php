@@ -2,10 +2,10 @@
 
 namespace Database\Seeders;
 
-use App\Models\User;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 class DatabaseSeeder extends Seeder
 {
@@ -20,7 +20,7 @@ class DatabaseSeeder extends Seeder
             $name = config('app.organization_name', config('app.name', 'Real Estate CRM'));
             DB::table('organizations')->insert([
                 'name' => $name,
-                'slug' => \Illuminate\Support\Str::slug($name),
+                'slug' => Str::slug($name),
                 'status' => 'active',
                 'created_at' => now(),
                 'updated_at' => now(),
@@ -29,9 +29,15 @@ class DatabaseSeeder extends Seeder
 
         $permissions = [
             'dashboard.view' => 'Dashboard', 'walk-ins.view' => 'Walk-In', 'inventory.view' => 'Inventory',
+            'inventory.manage' => 'Inventory',
             'bookings.view' => 'Bookings', 'bookings.create' => 'Bookings', 'payments.view' => 'Payments',
             'payments.manage' => 'Payments', 'payment-schemes.view' => 'Payment Scheme',
-            'projects.view' => 'Project Management', 'customer-documents.view-sensitive' => 'Customer Documents',
+            'payment-schemes.manage' => 'Payment Scheme',
+            'projects.view' => 'Project Management', 'projects.create' => 'Project Management',
+            'projects.edit' => 'Project Management', 'projects.deactivate' => 'Project Management',
+            'projects.towers.manage' => 'Project Management', 'projects.unit-types.manage' => 'Project Management',
+            'projects.documents.view' => 'Project Documents', 'projects.documents.view-sensitive' => 'Project Documents',
+            'projects.documents.manage' => 'Project Documents', 'customer-documents.view-sensitive' => 'Customer Documents',
             'users.manage' => 'User Management', 'roles.manage' => 'Role Management',
         ];
 
@@ -44,7 +50,7 @@ class DatabaseSeeder extends Seeder
 
         $assignments = [
             'administrator' => array_keys($permissions),
-            'sales' => ['dashboard.view', 'walk-ins.view', 'inventory.view', 'bookings.view', 'bookings.create', 'payment-schemes.view'],
+            'sales' => ['dashboard.view', 'walk-ins.view', 'inventory.view', 'bookings.view', 'bookings.create', 'payment-schemes.view', 'projects.view'],
             'accounts' => ['dashboard.view', 'bookings.view', 'payments.view', 'payments.manage', 'payment-schemes.view'],
         ];
         foreach ($assignments as $slug => $granted) {

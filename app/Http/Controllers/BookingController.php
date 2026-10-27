@@ -5,27 +5,35 @@ namespace App\Http\Controllers;
 use App\Http\Requests\StoreBookingRequest;
 use App\Services\BookingCreationService;
 use App\Services\PanVerificationService;
+use App\Support\CurrentProject;
 use App\Support\SingleOrganization;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Validation\ValidationException;
 
 class BookingController extends Controller
 {
-    public function __construct(private readonly SingleOrganization $organization) {}
+    public function __construct(
+        private readonly SingleOrganization $organization,
+        private readonly CurrentProject $currentProject,
+    ) {}
 
     public function create(Request $request)
     {
         $organizationId = $this->organization->id();
-        $projects = DB::table('projects')->where('organization_id', $organizationId)->where('status', 'active')->orderBy('name')->get(['id', 'name', 'code']);
+        $projects = DB::table('projects')->where('organization_id', $organizationId)
+            ->whereIn('status', ['active', 'under_construction'])->orderBy('name')->get(['id', 'name', 'code']);
+        $selectedProjectId = $this->currentProject->current()?->id;
+        $bookingProjectId = $projects->contains('id', $selectedProjectId)
+            ? $selectedProjectId
+            : $projects->first()?->id;
         $paymentTypes = config('booking.payment_types', ['Principal', 'Token', 'Other']);
         $fundingSources = config('booking.funding_sources', ['Self-funded', 'Home loan', 'Bank finance', 'Other']);
         $pricingRules = config('booking.pricing');
         $organization = DB::table('organizations')->where('id', $organizationId)->first(['name', 'logo']);
 
-        return view('bookings.create', compact('projects', 'paymentTypes', 'fundingSources', 'pricingRules', 'organization'));
+        return view('bookings.create', compact('projects', 'paymentTypes', 'fundingSources', 'pricingRules', 'organization', 'bookingProjectId'));
     }
 
     public function show(Request $request, int $booking)
@@ -36,6 +44,7 @@ class BookingController extends Controller
             ->where('bookings.organization_id', $organizationId)->where('bookings.id', $booking)
             ->first(['bookings.*', 'projects.name as project_name', 'units.unit_number', 'customers.first_name', 'customers.last_name']);
         abort_unless($bookingRecord, 404);
+        $this->currentProject->select((int) $bookingRecord->project_id);
 
         $applicants = DB::table('booking_applicants')->join('customers', 'customers.id', '=', 'booking_applicants.customer_id')
             ->where('booking_applicants.organization_id', $organizationId)->where('booking_applicants.booking_id', $booking)
@@ -49,7 +58,9 @@ class BookingController extends Controller
     public function projects(Request $request): JsonResponse
     {
         $organizationId = $this->organization->id();
-        return response()->json(DB::table('projects')->where('organization_id', $organizationId)->where('status', 'active')
+
+        return response()->json(DB::table('projects')->where('organization_id', $organizationId)
+            ->whereIn('status', ['active', 'under_construction'])
             ->orderBy('name')->get(['id', 'name', 'code']));
     }
 
@@ -60,7 +71,7 @@ class BookingController extends Controller
             ->leftJoin('towers', 'towers.id', '=', 'units.tower_id')->leftJoin('floors', 'floors.id', '=', 'units.floor_id')
             ->leftJoin('unit_types', 'unit_types.id', '=', 'units.unit_type_id')
             ->where('units.organization_id', $organizationId)->where('units.project_id', $project)
-            ->where('units.status', 'available')->where('projects.status', 'active')
+            ->where('units.status', 'available')->whereIn('projects.status', ['active', 'under_construction'])
             ->whereNotExists(fn ($subquery) => $subquery->selectRaw('1')->from('unit_holds')
                 ->whereColumn('unit_holds.unit_id', 'units.id')->where('unit_holds.organization_id', $organizationId)
                 ->where('unit_holds.status', 'active')->where(fn ($hold) => $hold->whereNull('unit_holds.expires_at')->orWhere('unit_holds.expires_at', '>', now())))
@@ -88,19 +99,40 @@ class BookingController extends Controller
         abort_unless($item, 404);
 
         $schemes = DB::table('payment_schemes')->where('organization_id', $organizationId)->where('is_active', true)
+            ->where('is_current', true)
             ->where(fn ($query) => $query->whereNull('project_id')->orWhere('project_id', $item->project_id))
-            ->orderBy('name')->get(['id', 'name', 'project_id']);
+            ->orderByRaw('CASE WHEN project_id = ? THEN 0 ELSE 1 END', [$item->project_id])
+            ->orderByDesc('is_default')->orderBy('name')->get(['id', 'name', 'project_id', 'is_default']);
+        $projectDefaultId = DB::table('projects')->where('organization_id', $organizationId)
+            ->where('id', $item->project_id)->value('default_payment_scheme_id');
+        $defaultSchemeId = $schemes->contains('id', $projectDefaultId)
+            ? (int) $projectDefaultId
+            : (int) ($schemes->firstWhere('is_default', true)?->id ?? 0);
 
-        return response()->json(['unit' => $item, 'payment_schemes' => $schemes]);
+        return response()->json([
+            'unit' => $item,
+            'payment_schemes' => $schemes,
+            'default_payment_scheme_id' => $defaultSchemeId ?: null,
+        ]);
     }
 
     public function paymentSchemes(Request $request): JsonResponse
     {
         $organizationId = $this->organization->id();
         $projectId = $request->integer('project_id');
+        $project = $projectId
+            ? DB::table('projects')->where('organization_id', $organizationId)->where('id', $projectId)->first()
+            : null;
+        abort_if($projectId && ! $project, 404);
         $schemes = DB::table('payment_schemes')->where('organization_id', $organizationId)->where('is_active', true)
-            ->when($projectId, fn ($query) => $query->where(fn ($where) => $where->whereNull('project_id')->orWhere('project_id', $projectId)))
-            ->orderBy('name')->get(['id', 'name', 'project_id']);
+            ->where('is_current', true)
+            ->when(
+                $projectId,
+                fn ($query) => $query->where(fn ($where) => $where->whereNull('project_id')->orWhere('project_id', $projectId)),
+                fn ($query) => $query->whereNull('project_id'),
+            )
+            ->orderByDesc('is_default')->orderBy('name')->get(['id', 'name', 'project_id', 'is_default']);
+
         return response()->json($schemes);
     }
 
@@ -109,9 +141,10 @@ class BookingController extends Controller
         $organizationId = $this->organization->id();
         $projectId = $request->integer('project_id');
         $paymentScheme = DB::table('payment_schemes')->where('organization_id', $organizationId)
-            ->where('id', $scheme)->where('is_active', true)
+            ->where('id', $scheme)->where('is_active', true)->where('is_current', true)
             ->where(fn ($query) => $query->whereNull('project_id')->orWhere('project_id', $projectId))->first();
         abort_unless($paymentScheme, 404);
+
         return response()->json(DB::table('payment_scheme_milestones')->where('organization_id', $organizationId)
             ->where('payment_scheme_id', $scheme)->orderBy('sequence_number')->get([
                 'sequence_number', 'name', 'calculation_type', 'percentage', 'fixed_amount', 'due_days', 'tax_rate',
@@ -122,6 +155,7 @@ class BookingController extends Controller
     {
         $organizationId = $this->organization->id();
         $search = trim((string) $request->query('q', ''));
+
         return response()->json(DB::table('channel_partners')->where('organization_id', $organizationId)
             ->when($search !== '', fn ($query) => $query->where(fn ($where) => $where->where('agent_name', 'like', "%$search%")
                 ->orWhere('firm_name', 'like', "%$search%")))->orderBy('agent_name')->limit(50)->get([
@@ -133,6 +167,7 @@ class BookingController extends Controller
     {
         $request->validate(['pan' => ['required', 'regex:/^[A-Z]{5}[0-9]{4}[A-Z]$/']]);
         $result = $verification->verify(strtoupper($request->string('pan')->toString()));
+
         return response()->json($result, $result['status'] === 'unavailable' ? 501 : 200);
     }
 
@@ -149,6 +184,7 @@ class BookingController extends Controller
         }
         $bookingId = $service->create($request);
         $booking = DB::table('bookings')->where('id', $bookingId)->first(['id', 'booking_number']);
+
         return response()->json([
             'message' => 'Booking created successfully.',
             'booking' => ['id' => $booking->id, 'booking_number' => $booking->booking_number],
@@ -168,6 +204,7 @@ class BookingController extends Controller
                 ->where('bookings.organization_id', $organizationId))
             ->first();
         abort_unless($record && Storage::disk('local')->exists($record->file_path), 404);
+
         return Storage::disk('local')->download($record->file_path);
     }
 }
