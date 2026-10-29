@@ -30,12 +30,27 @@ class NewBookingTest extends TestCase
     public function test_sales_users_can_access_booking_screen_but_accounts_cannot_create_bookings(): void
     {
         $sales = User::factory()->create(['status' => 'active', 'role_id' => DB::table('roles')->where('slug', 'sales')->value('id')]);
-        $this->actingAs($sales)->get(route('bookings.create'))->assertOk()
+        $response = $this->actingAs($sales)->get(route('bookings.create'))->assertOk()
             ->assertSee("document.querySelectorAll('.section-head').forEach(button => {", false)
-            ->assertSee("button.setAttribute('aria-expanded', String(isOpen))", false);
+            ->assertSee("button.setAttribute('aria-expanded', String(isOpen))", false)
+            ->assertSee('aria-label="Workspace navigation"', false)
+            ->assertSee('aria-label="Toggle sidebar"', false)
+            ->assertDontSee("document.querySelector('#jodiUnit')", false);
+        $this->assertSame(1, preg_match('/id="idempotencyKey" value="([a-zA-Z0-9]+)"/', $response->getContent(), $matches));
+        $this->assertSame(64, strlen($matches[1]));
 
         $accounts = User::factory()->create(['status' => 'active', 'role_id' => DB::table('roles')->where('slug', 'accounts')->value('id')]);
         $this->actingAs($accounts)->get(route('bookings.create'))->assertForbidden();
+    }
+
+    public function test_booking_success_message_is_rendered_on_the_booking_form(): void
+    {
+        $sales = User::factory()->create(['status' => 'active', 'role_id' => DB::table('roles')->where('slug', 'sales')->value('id')]);
+
+        $this->actingAs($sales)->get(route('bookings.create', ['created' => 'BK-2026-001']))
+            ->assertOk()
+            ->assertSee('const showBookingAlert = message => window.alert(message);', false)
+            ->assertSee('showBookingAlert("Booking BK-2026-001 was saved successfully.");', false);
     }
 
     public function test_pan_format_is_not_misrepresented_as_official_verification(): void
@@ -123,7 +138,10 @@ class NewBookingTest extends TestCase
         ];
 
         $response = $this->postJson(route('api.bookings.store'), $payload);
-        $response->assertCreated();
+        $response->assertCreated()->assertJsonPath(
+            'redirect',
+            route('bookings.create', ['created' => $response->json('booking.booking_number')]),
+        );
         $this->assertStringStartsWith('BK-', $response->json('booking.booking_number'));
         $bookingId = $response->json('booking.id');
 

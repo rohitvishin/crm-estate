@@ -21,7 +21,7 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        View::composer(['layouts.crm', 'bookings.create'], function ($view): void {
+        View::composer('layouts.crm', function ($view): void {
             $currentProject = app(CurrentProject::class);
             $view->with('availableProjects', $currentProject->projects())
                 ->with('currentProject', $currentProject->current());

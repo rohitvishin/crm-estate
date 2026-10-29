@@ -31,9 +31,8 @@ class BookingController extends Controller
         $paymentTypes = config('booking.payment_types', ['Principal', 'Token', 'Other']);
         $fundingSources = config('booking.funding_sources', ['Self-funded', 'Home loan', 'Bank finance', 'Other']);
         $pricingRules = config('booking.pricing');
-        $organization = DB::table('organizations')->where('id', $organizationId)->first(['name', 'logo']);
 
-        return view('bookings.create', compact('projects', 'paymentTypes', 'fundingSources', 'pricingRules', 'organization', 'bookingProjectId'));
+        return view('bookings.create', compact('projects', 'paymentTypes', 'fundingSources', 'pricingRules', 'bookingProjectId'));
     }
 
     public function show(Request $request, int $booking)
