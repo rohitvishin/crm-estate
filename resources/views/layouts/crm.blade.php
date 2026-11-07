@@ -17,7 +17,7 @@
 </head>
 <body>
 <header class="topbar">
-    <a class="brand" href="{{ auth()->user()->hasPermission('projects.view') ? route('projects.index') : (auth()->user()->hasPermission('inventory.view') ? route('inventory.index') : route('bookings.create')) }}">
+    <a class="brand" href="{{ auth()->user()->hasPermission('dashboard.view') ? route('dashboard') : (auth()->user()->hasPermission('projects.view') ? route('projects.index') : (auth()->user()->hasPermission('inventory.view') ? route('inventory.index') : route('bookings.create'))) }}">
         <span class="brand-mark">B</span>{{ config('app.name', 'Real Estate CRM') }}
     </a>
     <button class="menu-toggle" id="menuToggle" type="button" aria-label="Toggle sidebar" aria-expanded="true">☰</button>
@@ -25,7 +25,9 @@
         @if(auth()->user()->hasPermission('bookings.create'))
             <a href="{{ route('bookings.create') }}">＋ New Booking</a>
         @endif
-        <a href="#">＋ New Walk In</a>
+        @if(auth()->user()->hasPermission('walk-ins.view') && auth()->user()->hasPermission('walk-ins.create'))
+            <a href="{{ route('walk-ins.create') }}">＋ New Walk In</a>
+        @endif
     </nav>
     <div class="top-right">
         @include('partials.project-switcher')
@@ -37,7 +39,9 @@
 <div class="layout" id="appLayout">
     <aside class="sidebar" aria-label="Workspace navigation">
         <div class="side-label">Workspace</div>
-        <a class="nav-link" href="#"><span class="icon">▦</span>Dashboard</a>
+        @if(auth()->user()->hasPermission('dashboard.view'))
+            <a class="nav-link {{ request()->routeIs('dashboard') ? 'active' : '' }}" href="{{ route('dashboard') }}"><span class="icon">▦</span>Dashboard</a>
+        @endif
         @if(auth()->user()->hasPermission('walk-ins.view'))
             <a class="nav-link {{ request()->routeIs('walk-ins.*') ? 'active' : '' }}" href="{{ route('walk-ins.index') }}"><span class="icon">◷</span>Walk-In</a>
         @endif

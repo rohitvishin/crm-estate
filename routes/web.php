@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BookingController;
+use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\InventoryController;
 use App\Http\Controllers\PaymentSchemeController;
 use App\Http\Controllers\ProjectContextController;
@@ -10,7 +11,13 @@ use App\Http\Controllers\WalkInController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
-    return auth()->check() ? redirect()->route('bookings.create') : redirect()->route('login');
+    if (! auth()->check()) {
+        return redirect()->route('login');
+    }
+
+    return auth()->user()->hasPermission('dashboard.view')
+        ? redirect()->route('dashboard')
+        : redirect()->route('bookings.create');
 });
 
 Route::middleware('guest')->group(function () {
@@ -22,6 +29,9 @@ Route::post('/logout', [AuthController::class, 'logout'])->middleware('auth')->n
 
 Route::middleware('auth')->group(function () {
     Route::post('/project-context', [ProjectContextController::class, 'update'])->name('projects.switch');
+    Route::get('/dashboard', [DashboardController::class, 'index'])
+        ->middleware('permission:dashboard.view')
+        ->name('dashboard');
 
     Route::get('/walk-ins', [WalkInController::class, 'index'])->name('walk-ins.index');
     Route::get('/walk-ins/create', [WalkInController::class, 'create'])->name('walk-ins.create');
@@ -76,6 +86,15 @@ Route::middleware('auth')->group(function () {
 });
 
 Route::middleware('auth')->prefix('api')->group(function () {
+    Route::prefix('dashboard')->middleware('permission:dashboard.view')->name('api.dashboard.')->group(function () {
+        Route::get('/overview', [DashboardController::class, 'overview'])->name('overview');
+        Route::get('/monthly-conversions', [DashboardController::class, 'monthlyConversions'])->name('monthly-conversions');
+        Route::get('/walk-ins', [DashboardController::class, 'walkIns'])->name('walk-ins');
+        Route::get('/units-sold', [DashboardController::class, 'unitsSold'])->name('units-sold');
+        Route::get('/conversion-breakdown', [DashboardController::class, 'conversionBreakdown'])->name('conversion-breakdown');
+        Route::get('/unit-breakdown', [DashboardController::class, 'unitBreakdown'])->name('unit-breakdown');
+    });
+
     Route::get('/walk-ins', [WalkInController::class, 'index'])->name('api.walk-ins.index');
     Route::post('/walk-ins', [WalkInController::class, 'store'])->name('api.walk-ins.store');
     Route::get('/walk-ins/{walkIn}', [WalkInController::class, 'show'])->whereNumber('walkIn')->name('api.walk-ins.show');
