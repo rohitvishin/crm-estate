@@ -3,14 +3,20 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\StoreBookingRequest;
+use App\Http\Requests\UpdateBookingRequest;
 use App\Services\BookingCreationService;
+use App\Services\BookingUpdateService;
+use App\Services\CreateDemandService;
 use App\Services\PanVerificationService;
+use App\Services\RecordPaymentService;
 use App\Support\CurrentProject;
 use App\Support\SingleOrganization;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\View\View;
 
 class BookingController extends Controller
 {
@@ -18,6 +24,42 @@ class BookingController extends Controller
         private readonly SingleOrganization $organization,
         private readonly CurrentProject $currentProject,
     ) {}
+
+    public function index(): View
+    {
+        $organizationId = $this->organization->id();
+        $currentProject = $this->currentProject->current();
+
+        $query = DB::table('bookings')
+            ->join('projects', 'projects.id', '=', 'bookings.project_id')
+            ->join('units', 'units.id', '=', 'bookings.unit_id')
+            ->join('customers', 'customers.id', '=', 'bookings.customer_id')
+            ->where('bookings.organization_id', $organizationId)
+            ->where('projects.organization_id', $organizationId)
+            ->where('units.organization_id', $organizationId)
+            ->where('customers.organization_id', $organizationId);
+
+        if ($currentProject) {
+            $query->where('bookings.project_id', $currentProject->id);
+        }
+
+        $bookings = $query
+            ->select([
+                'bookings.id',
+                'bookings.booking_number',
+                'bookings.booking_date',
+                'bookings.booking_status',
+                'bookings.agreement_value',
+                'units.unit_number',
+                'customers.first_name',
+                'customers.last_name',
+            ])
+            ->orderByDesc('bookings.booking_date')
+            ->orderByDesc('bookings.id')
+            ->paginate(20);
+
+        return view('bookings.index', compact('bookings', 'currentProject'));
+    }
 
     public function create(Request $request)
     {
@@ -35,24 +77,409 @@ class BookingController extends Controller
         return view('bookings.create', compact('projects', 'paymentTypes', 'fundingSources', 'pricingRules', 'bookingProjectId'));
     }
 
-    public function show(Request $request, int $booking)
+    public function show(Request $request, int $booking): View
     {
         $organizationId = $this->organization->id();
-        $bookingRecord = DB::table('bookings')->join('projects', 'projects.id', '=', 'bookings.project_id')
-            ->join('units', 'units.id', '=', 'bookings.unit_id')->join('customers', 'customers.id', '=', 'bookings.customer_id')
-            ->where('bookings.organization_id', $organizationId)->where('bookings.id', $booking)
-            ->first(['bookings.*', 'projects.name as project_name', 'units.unit_number', 'customers.first_name', 'customers.last_name']);
+        $bookingRecord = DB::table('bookings')
+            ->join('projects', 'projects.id', '=', 'bookings.project_id')
+            ->join('units', 'units.id', '=', 'bookings.unit_id')
+            ->join('customers', 'customers.id', '=', 'bookings.customer_id')
+            ->leftJoin('towers', 'towers.id', '=', 'units.tower_id')
+            ->leftJoin('payment_schemes', 'payment_schemes.id', '=', 'bookings.payment_scheme_id')
+            ->leftJoin('channel_partners', 'channel_partners.id', '=', 'bookings.channel_partner_id')
+            ->where('bookings.organization_id', $organizationId)
+            ->where('projects.organization_id', $organizationId)
+            ->where('units.organization_id', $organizationId)
+            ->where('customers.organization_id', $organizationId)
+            ->where('bookings.id', $booking)
+            ->first([
+                'bookings.*',
+                'projects.name as project_name',
+                'projects.code as project_code',
+                'units.unit_number',
+                'units.saleable_area',
+                'towers.name as tower_name',
+                'payment_schemes.name as payment_scheme_name',
+                'channel_partners.agent_name as channel_partner_name',
+                'customers.first_name',
+                'customers.last_name',
+                'customers.email',
+                'customers.phone',
+                'customers.alternate_phone',
+                'customers.date_of_birth',
+                'customers.office_mobile',
+                'customers.resident_mobile',
+                'customers.address',
+            ]);
         abort_unless($bookingRecord, 404);
         $this->currentProject->select((int) $bookingRecord->project_id);
 
         $applicants = DB::table('booking_applicants')->join('customers', 'customers.id', '=', 'booking_applicants.customer_id')
-            ->where('booking_applicants.organization_id', $organizationId)->where('booking_applicants.booking_id', $booking)
-            ->get(['booking_applicants.applicant_type', 'customers.first_name', 'customers.last_name', 'customers.email', 'customers.phone']);
+            ->where('booking_applicants.organization_id', $organizationId)
+            ->where('customers.organization_id', $organizationId)
+            ->where('booking_applicants.booking_id', $booking)
+            ->orderByRaw("CASE WHEN booking_applicants.applicant_type = 'primary' THEN 0 ELSE 1 END")
+            ->orderBy('booking_applicants.id')
+            ->get([
+                'booking_applicants.applicant_type',
+                'booking_applicants.ownership_percentage',
+                'customers.first_name',
+                'customers.last_name',
+                'customers.email',
+                'customers.phone',
+                'customers.alternate_phone',
+                'customers.date_of_birth',
+            ]);
         $schedules = DB::table('booking_payment_schedules')->where('organization_id', $organizationId)
             ->where('booking_id', $booking)->orderBy('installment_number')->get();
 
-        return view('bookings.show', compact('bookingRecord', 'applicants', 'schedules'));
+        $payments = DB::table('payments')
+            ->leftJoin('receipts', function ($join) use ($organizationId) {
+                $join->on('receipts.payment_id', '=', 'payments.id')
+                    ->where('receipts.organization_id', $organizationId);
+            })
+            ->where('payments.organization_id', $organizationId)
+            ->where('payments.booking_id', $booking)
+            ->orderBy('payments.payment_date')
+            ->orderBy('payments.id')
+            ->get([
+                'payments.id',
+                'payments.payment_number',
+                'payments.payment_date',
+                'payments.amount',
+                'payments.payment_mode',
+                'payments.transaction_reference',
+                'payments.cheque_number',
+                'payments.status as payment_status',
+                'payments.notes',
+                'receipts.receipt_number',
+                'receipts.receipt_date',
+                'receipts.id as receipt_id',
+            ]);
+
+        $demands = DB::table('demands')
+            ->where('organization_id', $organizationId)
+            ->where('booking_id', $booking)
+            ->orderBy('demand_date')
+            ->orderBy('id')
+            ->get();
+
+        $documents = DB::table('booking_documents')
+            ->where('organization_id', $organizationId)
+            ->where('booking_id', $booking)
+            ->orderByDesc('created_at')
+            ->get();
+
+        $statusHistory = DB::table('booking_status_history')
+            ->leftJoin('users', 'users.id', '=', 'booking_status_history.changed_by')
+            ->where('booking_status_history.organization_id', $organizationId)
+            ->where('booking_status_history.booking_id', $booking)
+            ->orderByDesc('booking_status_history.created_at')
+            ->get([
+                'booking_status_history.*',
+                'users.name as changed_by_name',
+            ]);
+
+        $notes = DB::table('booking_notes')
+            ->leftJoin('users', 'users.id', '=', 'booking_notes.created_by')
+            ->where('booking_notes.organization_id', $organizationId)
+            ->where('booking_notes.booking_id', $booking)
+            ->orderByDesc('booking_notes.created_at')
+            ->get([
+                'booking_notes.*',
+                'users.name as created_by_name',
+            ]);
+
+        return view('bookings.show', compact(
+            'bookingRecord', 'applicants', 'schedules',
+            'payments', 'demands', 'documents', 'statusHistory', 'notes'
+        ));
     }
+
+    public function storeNote(Request $request, int $booking): RedirectResponse
+    {
+        $request->validate([
+            'comment' => ['required', 'string', 'max:5000'],
+            'next_follow_up' => ['nullable', 'date'],
+            'attachment' => ['nullable', 'file', 'max:10240', 'mimes:pdf,jpg,jpeg,png,doc,docx'],
+        ]);
+
+        $organizationId = $this->organization->id();
+
+        // Confirm the booking belongs to this org
+        $exists = DB::table('bookings')
+            ->where('organization_id', $organizationId)
+            ->where('id', $booking)
+            ->exists();
+        abort_unless($exists, 404);
+
+        $attachmentPath = null;
+        $attachmentName = null;
+        if ($request->hasFile('attachment') && $request->file('attachment')->isValid()) {
+            $file = $request->file('attachment');
+            $attachmentName = $file->getClientOriginalName();
+            $attachmentPath = $file->store(
+                "organizations/{$organizationId}/booking-notes/{$booking}",
+                'local'
+            );
+        }
+
+        DB::table('booking_notes')->insert([
+            'organization_id' => $organizationId,
+            'booking_id' => $booking,
+            'created_by' => $request->user()->id,
+            'comment' => $request->input('comment'),
+            'attachment_path' => $attachmentPath,
+            'attachment_name' => $attachmentName,
+            'next_follow_up' => $request->input('next_follow_up'),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        return redirect()
+            ->route('bookings.show', ['booking' => $booking, 'tab' => 'notes'])
+            ->with('success', 'Note saved successfully.');
+    }
+
+    // ── EDIT BOOKING ────────────────────────────────────────────────────
+
+    public function edit(Request $request, int $booking): View
+    {
+        $organizationId = $this->organization->id();
+        $bookingRecord = DB::table('bookings')
+            ->join('projects', 'projects.id', '=', 'bookings.project_id')
+            ->join('units', 'units.id', '=', 'bookings.unit_id')
+            ->join('customers', 'customers.id', '=', 'bookings.customer_id')
+            ->leftJoin('towers', 'towers.id', '=', 'units.tower_id')
+            ->leftJoin('payment_schemes', 'payment_schemes.id', '=', 'bookings.payment_scheme_id')
+            ->leftJoin('channel_partners', 'channel_partners.id', '=', 'bookings.channel_partner_id')
+            ->where('bookings.organization_id', $organizationId)
+            ->where('bookings.id', $booking)
+            ->first([
+                'bookings.*',
+                'projects.name as project_name', 'projects.code as project_code',
+                'units.unit_number', 'units.saleable_area', 'units.floor_id', 'units.unit_type_id',
+                'towers.name as tower_name',
+                'payment_schemes.name as payment_scheme_name',
+                'channel_partners.agent_name as channel_partner_name',
+                'channel_partners.firm_name as channel_partner_firm',
+                'channel_partners.contact_number as channel_partner_contact',
+                'channel_partners.email as channel_partner_email',
+                'channel_partners.address as channel_partner_address',
+                'channel_partners.broker_rera_number as channel_partner_rera',
+                'customers.first_name', 'customers.last_name',
+                'customers.email', 'customers.phone',
+                'customers.alternate_phone', 'customers.date_of_birth',
+                'customers.office_mobile', 'customers.resident_mobile',
+                'customers.address',
+                'customers.pan_number',
+                'customers.send_demand_email',
+                'customers.send_demand_mobile',
+            ]);
+        abort_unless($bookingRecord, 404);
+        $this->currentProject->select((int) $bookingRecord->project_id);
+
+        $applicants = DB::table('booking_applicants')
+            ->join('customers', 'customers.id', '=', 'booking_applicants.customer_id')
+            ->where('booking_applicants.organization_id', $organizationId)
+            ->where('booking_applicants.booking_id', $booking)
+            ->orderByRaw("CASE WHEN booking_applicants.applicant_type = 'primary' THEN 0 ELSE 1 END")
+            ->orderBy('booking_applicants.id')
+            ->get([
+                'booking_applicants.applicant_type',
+                'booking_applicants.ownership_percentage',
+                'customers.id as customer_id',
+                'customers.first_name', 'customers.last_name',
+                'customers.email', 'customers.phone',
+                'customers.alternate_phone', 'customers.date_of_birth',
+                'customers.office_mobile', 'customers.resident_mobile',
+                'customers.address', 'customers.pan_number',
+                'customers.send_demand_email', 'customers.send_demand_mobile',
+            ]);
+
+        $projects = DB::table('projects')
+            ->where('organization_id', $organizationId)
+            ->whereIn('status', ['active', 'under_construction'])
+            ->orderBy('name')->get(['id', 'name', 'code']);
+
+        $fundingSources = config('booking.funding_sources', ['Self-funded', 'Home loan', 'Bank finance', 'Other']);
+        $pricingRules = config('booking.pricing');
+
+        return view('bookings.edit', compact(
+            'bookingRecord', 'applicants', 'projects', 'fundingSources', 'pricingRules'
+        ));
+    }
+
+    public function update(UpdateBookingRequest $request, int $booking, BookingUpdateService $service): RedirectResponse
+    {
+        $organizationId = $this->organization->id();
+        $exists = DB::table('bookings')
+            ->where('organization_id', $organizationId)
+            ->where('id', $booking)
+            ->exists();
+        abort_unless($exists, 404);
+
+        $service->update($request, $booking);
+
+        return redirect()
+            ->route('bookings.show', $booking)
+            ->with('success', 'Booking updated successfully.');
+    }
+
+    // ── RECORD PAYMENT ───────────────────────────────────────────────────
+
+    public function recordPayment(Request $request, int $booking): View
+    {
+        $organizationId = $this->organization->id();
+        $bookingRecord = DB::table('bookings')
+            ->join('projects', 'projects.id', '=', 'bookings.project_id')
+            ->join('units', 'units.id', '=', 'bookings.unit_id')
+            ->join('customers', 'customers.id', '=', 'bookings.customer_id')
+            ->where('bookings.organization_id', $organizationId)
+            ->where('bookings.id', $booking)
+            ->first([
+                'bookings.id', 'bookings.booking_number', 'bookings.booking_status',
+                'bookings.agreement_value', 'bookings.display_agreement_value',
+                'bookings.customer_id',
+                'projects.name as project_name',
+                'units.unit_number',
+                'customers.first_name', 'customers.last_name',
+            ]);
+        abort_unless($bookingRecord, 404);
+
+        $totalPaid = (float) DB::table('payments')
+            ->where('organization_id', $organizationId)
+            ->where('booking_id', $booking)
+            ->where('status', 'confirmed')
+            ->sum('amount');
+
+        $outstanding = max(0, (float) ($bookingRecord->display_agreement_value ?: $bookingRecord->agreement_value) - $totalPaid);
+
+        $demands = DB::table('demands')
+            ->where('organization_id', $organizationId)
+            ->where('booking_id', $booking)
+            ->whereIn('status', ['issued', 'partial'])
+            ->orderBy('due_date')
+            ->get();
+
+        $paymentModes = ['Cash', 'Cheque', 'NEFT', 'RTGS', 'IMPS', 'UPI', 'Bank Transfer', 'Online Payment', 'Other'];
+        $paymentTypes = config('booking.payment_types', ['Principal', 'GST', 'TDS', 'Other Charges', 'Interest']);
+
+        return view('bookings.record-payment', compact(
+            'bookingRecord', 'totalPaid', 'outstanding', 'demands', 'paymentModes', 'paymentTypes'
+        ));
+    }
+
+    public function storePayment(Request $request, int $booking, RecordPaymentService $service): RedirectResponse
+    {
+        $request->validate([
+            'payment_date' => ['required', 'date'],
+            'amount' => ['required', 'numeric', 'regex:/^\d{1,13}(?:\.\d{1,2})?$/', 'gt:0'],
+            'payment_type' => ['required', 'string'],
+            'payment_mode' => ['required', 'string'],
+            'transaction_reference' => ['nullable', 'string', 'max:255'],
+            'cheque_number' => ['nullable', 'string', 'max:100'],
+            'cheque_date' => ['nullable', 'date'],
+            'bank_name' => ['nullable', 'string', 'max:255'],
+            'bank_branch' => ['nullable', 'string', 'max:255'],
+            'demand_id' => ['nullable', 'integer'],
+            'remarks' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        $organizationId = $this->organization->id();
+        $exists = DB::table('bookings')
+            ->where('organization_id', $organizationId)
+            ->where('id', $booking)
+            ->exists();
+        abort_unless($exists, 404);
+
+        $result = $service->record($request, $booking);
+
+        return redirect()
+            ->route('bookings.show', ['booking' => $booking, 'tab' => 'payment-history'])
+            ->with('success', "Payment {$result['payment_number']} recorded. Receipt {$result['receipt_number']} issued.");
+    }
+
+    // ── CREATE DEMAND ────────────────────────────────────────────────────
+
+    public function createDemand(Request $request, int $booking, CreateDemandService $service): View
+    {
+        $organizationId = $this->organization->id();
+        $bookingRecord = DB::table('bookings')
+            ->join('projects', 'projects.id', '=', 'bookings.project_id')
+            ->join('units', 'units.id', '=', 'bookings.unit_id')
+            ->join('customers', 'customers.id', '=', 'bookings.customer_id')
+            ->leftJoin('payment_schemes', 'payment_schemes.id', '=', 'bookings.payment_scheme_id')
+            ->where('bookings.organization_id', $organizationId)
+            ->where('bookings.id', $booking)
+            ->first([
+                'bookings.id', 'bookings.booking_number', 'bookings.booking_date',
+                'bookings.booking_status', 'bookings.agreement_value', 'bookings.display_agreement_value',
+                'projects.name as project_name',
+                'units.unit_number',
+                'customers.first_name', 'customers.last_name',
+                'payment_schemes.name as payment_scheme_name',
+            ]);
+        abort_unless($bookingRecord, 404);
+
+        $eligibleSchedules = $service->eligibleSchedules($booking);
+
+        return view('bookings.create-demand', compact('bookingRecord', 'eligibleSchedules'));
+    }
+
+    public function storeDemand(Request $request, int $booking, CreateDemandService $service): RedirectResponse
+    {
+        $request->validate([
+            'schedule_id' => ['required', 'integer'],
+            'demand_date' => ['required', 'date'],
+            'due_date' => ['required', 'date', 'after_or_equal:demand_date'],
+            'remarks' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        $organizationId = $this->organization->id();
+        $exists = DB::table('bookings')
+            ->where('organization_id', $organizationId)
+            ->where('id', $booking)
+            ->exists();
+        abort_unless($exists, 404);
+
+        $result = $service->create($request, $booking);
+
+        return redirect()
+            ->route('bookings.show', ['booking' => $booking, 'tab' => 'demand-history'])
+            ->with('success', "Demand {$result['demand_number']} created successfully.");
+    }
+
+    // ── API: Eligible demand schedules ───────────────────────────────────
+
+    public function eligibleDemands(Request $request, int $booking, CreateDemandService $service): JsonResponse
+    {
+        $organizationId = $this->organization->id();
+        $exists = DB::table('bookings')
+            ->where('organization_id', $organizationId)
+            ->where('id', $booking)
+            ->exists();
+        abort_unless($exists, 404);
+
+        return response()->json($service->eligibleSchedules($booking)->values());
+    }
+
+    public function demandPreview(Request $request, int $booking, CreateDemandService $service): JsonResponse
+    {
+        $organizationId = $this->organization->id();
+        $exists = DB::table('bookings')
+            ->where('organization_id', $organizationId)
+            ->where('id', $booking)
+            ->exists();
+        abort_unless($exists, 404);
+
+        $scheduleId = (int) $request->query('schedule_id', 0);
+        $preview = $service->preview($booking, $scheduleId);
+
+        return response()->json($preview);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────
 
     public function projects(Request $request): JsonResponse
     {

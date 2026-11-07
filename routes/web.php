@@ -6,6 +6,7 @@ use App\Http\Controllers\InventoryController;
 use App\Http\Controllers\PaymentSchemeController;
 use App\Http\Controllers\ProjectContextController;
 use App\Http\Controllers\ProjectManagementController;
+use App\Http\Controllers\WalkInController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
@@ -22,14 +23,31 @@ Route::post('/logout', [AuthController::class, 'logout'])->middleware('auth')->n
 Route::middleware('auth')->group(function () {
     Route::post('/project-context', [ProjectContextController::class, 'update'])->name('projects.switch');
 
+    Route::get('/walk-ins', [WalkInController::class, 'index'])->name('walk-ins.index');
+    Route::get('/walk-ins/create', [WalkInController::class, 'create'])->name('walk-ins.create');
+    Route::post('/walk-ins', [WalkInController::class, 'store'])->name('walk-ins.store');
+    Route::get('/walk-ins/{walkIn}/edit', [WalkInController::class, 'edit'])->whereNumber('walkIn')->name('walk-ins.edit');
+    Route::get('/walk-ins/{walkIn}', [WalkInController::class, 'show'])->whereNumber('walkIn')->name('walk-ins.show');
+    Route::put('/walk-ins/{walkIn}', [WalkInController::class, 'update'])->whereNumber('walkIn')->name('walk-ins.update');
+    Route::delete('/walk-ins/{walkIn}', [WalkInController::class, 'destroy'])->whereNumber('walkIn')->name('walk-ins.destroy');
+    Route::post('/walk-ins/{walkIn}/convert', [WalkInController::class, 'convert'])->whereNumber('walkIn')->name('walk-ins.convert');
+
     Route::get('/payment-schemes', [PaymentSchemeController::class, 'index'])->middleware('permission:payment-schemes.view')->name('payment-schemes.index');
     Route::post('/payment-schemes', [PaymentSchemeController::class, 'store'])->middleware('permission:payment-schemes.manage')->name('payment-schemes.store');
     Route::put('/payment-schemes/{scheme}', [PaymentSchemeController::class, 'update'])->middleware('permission:payment-schemes.manage')->whereNumber('scheme')->name('payment-schemes.update');
     Route::patch('/payment-schemes/{scheme}/default', [PaymentSchemeController::class, 'toggleDefault'])->middleware('permission:payment-schemes.manage')->whereNumber('scheme')->name('payment-schemes.default');
     Route::patch('/payment-schemes/{scheme}/status', [PaymentSchemeController::class, 'updateStatus'])->middleware('permission:payment-schemes.manage')->whereNumber('scheme')->name('payment-schemes.status');
 
+    Route::get('/bookings', [BookingController::class, 'index'])->middleware('permission:bookings.view')->name('bookings.index');
     Route::get('/bookings/create', [BookingController::class, 'create'])->middleware('permission:bookings.create')->name('bookings.create');
     Route::get('/bookings/{booking}', [BookingController::class, 'show'])->middleware('permission:bookings.view')->whereNumber('booking')->name('bookings.show');
+    Route::get('/bookings/{booking}/edit', [BookingController::class, 'edit'])->middleware('permission:bookings.create')->whereNumber('booking')->name('bookings.edit');
+    Route::put('/bookings/{booking}', [BookingController::class, 'update'])->middleware('permission:bookings.create')->whereNumber('booking')->name('bookings.update');
+    Route::get('/bookings/{booking}/record-payment', [BookingController::class, 'recordPayment'])->middleware('permission:bookings.create')->whereNumber('booking')->name('bookings.record-payment');
+    Route::post('/bookings/{booking}/payments', [BookingController::class, 'storePayment'])->middleware('permission:bookings.create')->whereNumber('booking')->name('bookings.payments.store');
+    Route::get('/bookings/{booking}/create-demand', [BookingController::class, 'createDemand'])->middleware('permission:bookings.create')->whereNumber('booking')->name('bookings.create-demand');
+    Route::post('/bookings/{booking}/demands', [BookingController::class, 'storeDemand'])->middleware('permission:bookings.create')->whereNumber('booking')->name('bookings.demands.store');
+    Route::post('/bookings/{booking}/notes', [BookingController::class, 'storeNote'])->middleware('permission:bookings.view')->whereNumber('booking')->name('bookings.notes.store');
     Route::get('/documents/customer/{document}', [BookingController::class, 'document'])->middleware('permission:customer-documents.view-sensitive')->name('customer-documents.download');
 
     Route::get('/inventory', [InventoryController::class, 'index'])->middleware('permission:inventory.view')->name('inventory.index');
@@ -58,6 +76,15 @@ Route::middleware('auth')->group(function () {
 });
 
 Route::middleware('auth')->prefix('api')->group(function () {
+    Route::get('/walk-ins', [WalkInController::class, 'index'])->name('api.walk-ins.index');
+    Route::post('/walk-ins', [WalkInController::class, 'store'])->name('api.walk-ins.store');
+    Route::get('/walk-ins/{walkIn}', [WalkInController::class, 'show'])->whereNumber('walkIn')->name('api.walk-ins.show');
+    Route::put('/walk-ins/{walkIn}', [WalkInController::class, 'update'])->whereNumber('walkIn')->name('api.walk-ins.update');
+    Route::delete('/walk-ins/{walkIn}', [WalkInController::class, 'destroy'])->whereNumber('walkIn')->name('api.walk-ins.destroy');
+    Route::post('/walk-ins/{walkIn}/convert', [WalkInController::class, 'convert'])->whereNumber('walkIn')->name('api.walk-ins.convert');
+    Route::get('/walk-ins/projects/{project}/towers', [WalkInController::class, 'towersByProject'])->whereNumber('project');
+    Route::get('/walk-ins/towers/{tower}/units', [WalkInController::class, 'unitsByTower'])->whereNumber('tower');
+
     Route::get('/projects', [BookingController::class, 'projects'])->middleware('permission:projects.view');
     Route::get('/projects/{project}/available-units', [BookingController::class, 'availableUnits'])->middleware('permission:inventory.view');
     Route::get('/units/{unit}', [BookingController::class, 'unit'])->middleware('permission:inventory.view');
@@ -66,4 +93,6 @@ Route::middleware('auth')->prefix('api')->group(function () {
     Route::get('/channel-partners', [BookingController::class, 'channelPartners'])->middleware('permission:bookings.create');
     Route::post('/customers/verify-pan', [BookingController::class, 'verifyPan'])->middleware(['permission:bookings.create', 'throttle:10,1']);
     Route::post('/bookings', [BookingController::class, 'store'])->middleware('permission:bookings.create')->name('api.bookings.store');
+    Route::get('/bookings/{booking}/eligible-demands', [BookingController::class, 'eligibleDemands'])->middleware('permission:bookings.create')->whereNumber('booking');
+    Route::get('/bookings/{booking}/demand-preview', [BookingController::class, 'demandPreview'])->middleware('permission:bookings.create')->whereNumber('booking');
 });

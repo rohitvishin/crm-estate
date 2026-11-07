@@ -38,12 +38,14 @@
     <aside class="sidebar" aria-label="Workspace navigation">
         <div class="side-label">Workspace</div>
         <a class="nav-link" href="#"><span class="icon">▦</span>Dashboard</a>
-        <a class="nav-link" href="#"><span class="icon">◷</span>Walk-In</a>
+        @if(auth()->user()->hasPermission('walk-ins.view'))
+            <a class="nav-link {{ request()->routeIs('walk-ins.*') ? 'active' : '' }}" href="{{ route('walk-ins.index') }}"><span class="icon">◷</span>Walk-In</a>
+        @endif
         @if(auth()->user()->hasPermission('inventory.view'))
             <a class="nav-link {{ request()->routeIs('inventory.*') ? 'active' : '' }}" href="{{ route('inventory.index') }}"><span class="icon">⌂</span>Inventory</a>
         @endif
         @if(auth()->user()->hasPermission('bookings.create') || auth()->user()->hasPermission('bookings.view'))
-            <a class="nav-link {{ request()->routeIs('bookings.*') ? 'active' : '' }}" href="{{ route('bookings.create') }}"><span class="icon">▤</span>Bookings</a>
+            <a class="nav-link {{ request()->routeIs('bookings.*') ? 'active' : '' }}" href="{{ auth()->user()->hasPermission('bookings.view') ? route('bookings.index') : route('bookings.create') }}"><span class="icon">▤</span>Bookings</a>
         @endif
         <a class="nav-link" href="#"><span class="icon">₹</span>Payments</a>
         <div class="side-label" style="margin-top:24px">Management</div>

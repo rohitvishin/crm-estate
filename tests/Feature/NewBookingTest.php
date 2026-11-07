@@ -38,9 +38,36 @@ class NewBookingTest extends TestCase
             ->assertDontSee("document.querySelector('#jodiUnit')", false);
         $this->assertSame(1, preg_match('/id="idempotencyKey" value="([a-zA-Z0-9]+)"/', $response->getContent(), $matches));
         $this->assertSame(64, strlen($matches[1]));
+        $this->get(route('bookings.index'))->assertOk();
 
         $accounts = User::factory()->create(['status' => 'active', 'role_id' => DB::table('roles')->where('slug', 'accounts')->value('id')]);
-        $this->actingAs($accounts)->get(route('bookings.create'))->assertForbidden();
+        $this->actingAs($accounts)->get(route('bookings.index'))->assertOk();
+        $this->get(route('bookings.create'))->assertForbidden();
+    }
+
+    public function test_booking_list_shows_current_project_bookings_and_links_to_create_form(): void
+    {
+        $organizationId = $this->authenticateSalesUser();
+        $bookingId = $this->createBookingListRecord($organizationId, 'BK-2026-001', 'Lakeview');
+        $this->createBookingListRecord($organizationId, 'BK-2026-002', 'Zephyr');
+
+        $otherOrganizationId = DB::table('organizations')->insertGetId([
+            'name' => 'Other Organization',
+            'slug' => 'other-organization',
+            'status' => 'active',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $this->createBookingListRecord($otherOrganizationId, 'BK-2026-999', 'Private Project');
+
+        $this->get(route('bookings.index'))
+            ->assertOk()
+            ->assertSee('BK-2026-001')
+            ->assertDontSee('BK-2026-002')
+            ->assertDontSee('BK-2026-999')
+            ->assertSee('href="'.route('bookings.show', $bookingId).'"', false)
+            ->assertSee('href="'.route('bookings.index').'"', false)
+            ->assertSee('<a class="btn btn-primary" href="'.route('bookings.create').'">＋ New Booking</a>', false);
     }
 
     public function test_booking_success_message_is_rendered_on_the_booking_form(): void
@@ -153,7 +180,7 @@ class NewBookingTest extends TestCase
             ->assertOk()
             ->assertSee('As agreed')
             ->assertSee('aria-label="Workspace navigation"', false)
-            ->assertSee('class="nav-link active" href="'.route('bookings.create').'"', false);
+            ->assertSee('class="nav-link active" href="'.route('bookings.index').'"', false);
         $this->assertDatabaseCount('booking_applicants', 2);
         $this->assertDatabaseCount('booking_initial_payments', 2);
         $this->assertDatabaseHas('booking_initial_payments', ['booking_id' => $bookingId, 'status' => 'pending']);
@@ -204,5 +231,55 @@ class NewBookingTest extends TestCase
         $this->actingAs($user);
 
         return (int) DB::table('organizations')->value('id');
+    }
+
+    private function createBookingListRecord(int $organizationId, string $bookingNumber, string $projectName): int
+    {
+        $projectId = DB::table('projects')->insertGetId([
+            'organization_id' => $organizationId,
+            'name' => $projectName,
+            'code' => str($bookingNumber)->slug(),
+            'status' => 'active',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $towerId = DB::table('towers')->insertGetId([
+            'organization_id' => $organizationId,
+            'project_id' => $projectId,
+            'name' => 'Tower A',
+            'code' => 'A',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $unitId = DB::table('units')->insertGetId([
+            'organization_id' => $organizationId,
+            'project_id' => $projectId,
+            'tower_id' => $towerId,
+            'unit_number' => 'A-101',
+            'status' => 'reserved',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $customerId = DB::table('customers')->insertGetId([
+            'organization_id' => $organizationId,
+            'first_name' => 'Mira',
+            'last_name' => 'Shah',
+            'phone' => '+91 9876543211',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        return DB::table('bookings')->insertGetId([
+            'organization_id' => $organizationId,
+            'project_id' => $projectId,
+            'unit_id' => $unitId,
+            'customer_id' => $customerId,
+            'booking_number' => $bookingNumber,
+            'booking_date' => now()->toDateString(),
+            'booking_status' => 'confirmed',
+            'agreement_value' => '125000.00',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
     }
 }

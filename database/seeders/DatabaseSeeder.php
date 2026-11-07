@@ -27,8 +27,23 @@ class DatabaseSeeder extends Seeder
             ]);
         }
 
+        $organizationId = DB::table('organizations')->where('status', 'active')->orderBy('id')->value('id')
+            ?? DB::table('organizations')->orderBy('id')->value('id');
+        foreach (config('walk_ins.default_sources', []) as $source) {
+            DB::table('lead_sources')->insertOrIgnore([
+                'organization_id' => $organizationId,
+                'name' => $source,
+                'status' => 'active',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+
         $permissions = [
-            'dashboard.view' => 'Dashboard', 'walk-ins.view' => 'Walk-In', 'inventory.view' => 'Inventory',
+            'dashboard.view' => 'Dashboard', 'walk-ins.view' => 'Walk-In Management',
+            'walk-ins.create' => 'Walk-In Management', 'walk-ins.edit' => 'Walk-In Management',
+            'walk-ins.delete' => 'Walk-In Management', 'walk-ins.convert' => 'Walk-In Management',
+            'walk-ins.duplicates.override' => 'Walk-In Management', 'inventory.view' => 'Inventory',
             'inventory.manage' => 'Inventory',
             'bookings.view' => 'Bookings', 'bookings.create' => 'Bookings', 'payments.view' => 'Payments',
             'payments.manage' => 'Payments', 'payment-schemes.view' => 'Payment Scheme',
@@ -50,7 +65,10 @@ class DatabaseSeeder extends Seeder
 
         $assignments = [
             'administrator' => array_keys($permissions),
-            'sales' => ['dashboard.view', 'walk-ins.view', 'inventory.view', 'bookings.view', 'bookings.create', 'payment-schemes.view', 'projects.view'],
+            'sales' => [
+                'dashboard.view', 'walk-ins.view', 'walk-ins.create', 'walk-ins.edit', 'walk-ins.convert',
+                'inventory.view', 'bookings.view', 'bookings.create', 'payment-schemes.view', 'projects.view',
+            ],
             'accounts' => ['dashboard.view', 'bookings.view', 'payments.view', 'payments.manage', 'payment-schemes.view'],
         ];
         foreach ($assignments as $slug => $granted) {
