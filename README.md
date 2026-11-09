@@ -6,6 +6,7 @@ A Laravel-based CRM for managing real-estate projects, unit inventory, bookings,
 
 - [Technology](#technology)
 - [Implemented modules](#implemented-modules)
+- [Core workflows and status rules](#core-workflows-and-status-rules)
 - [Database overview](#database-overview)
 - [Requirements](#requirements)
 - [Local installation](#local-installation)
@@ -32,13 +33,36 @@ Composer manages PHP dependencies; npm manages the Vite/Tailwind frontend toolch
 
 These modules have user-facing routes and workflows in the current application:
 
-- **Authentication and access control** — login/logout, organization membership, role-based permissions, and permission-gated routes.
-- **Projects** — project listing, search, create/edit, status management, project details, towers, floors, unit configurations, documents, and the current-project selector.
-- **Inventory** — project-scoped unit inventory, create/edit, configuration-derived area defaults, status and pricing history, filtering, and export.
-- **Bookings** — booking creation and details, applicant/customer data, unit availability, pricing, initial payment, and installment schedule creation.
-- **Payment schemes** — searchable and sortable scheme list, create/edit, ordered milestones, active/default controls, and project/global scope.
+- **Authentication and authorization** — login/logout, organization context, seeded roles and permissions, and permission-gated routes.
+- **Dashboard** — overview metrics, unit inventory breakdown, walk-in counts, and conversion summaries with period, project, and salesperson filters, subject to the viewer's permissions.
+- **Walk-ins** — create, list, search/filter, view, edit, soft-delete, detect duplicate prospects, and convert prospects into customer records. Browser and JSON endpoints are available.
+- **Projects** — search/list, create/edit, status management, details, towers, floors, unit types, project documents, and the current-project selector.
+- **Inventory** — project-scoped unit listing, create/edit, configuration-derived defaults, status and pricing history, filters, and export.
+- **Bookings** — create and edit bookings, view applicants and notes, reserve units, calculate pricing, and create installment schedules. Booking creation records the booking as confirmed; any initial payment entries remain pending.
+- **Payment schemes** — search/list, create/edit, ordered milestones, active/default controls, project/global scope, and versioning when a scheme already used by a booking is edited.
+- **Demand and payment collection** — create demands from eligible booking schedules, record payments against demands or as unallocated advances, issue receipts, update payment schedule status, and view/filter payment history.
+- **Documents** — manage project documents and download customer documents subject to permission checks.
 
-The schema also includes tables for leads, follow-ups, demands, payments, receipts, notifications, and document templates. These tables provide data foundations; they should not be mistaken for complete user-facing modules unless corresponding routes and workflows are added.
+The database also contains foundations for broader lead activities, follow-ups, site visits, payment gateway transactions, payment adjustments/reconciliation, receipt lifecycle history, notifications, and generated documents. These areas do not all have complete user-facing workflows yet; use the route list and tests as the source for currently implemented behavior.
+
+## Core workflows and status rules
+
+### Booking and inventory
+
+1. A booking is created against an available unit and an applicable current payment scheme.
+2. The booking starts with `booking_status = confirmed`; the unit is set to `reserved`.
+3. Optional booking-initial-payment entries are separate records and start as `pending`. Their status does not determine the booking's status.
+4. The selected scheme is copied into booking payment schedule rows so later scheme version changes do not rewrite existing bookings.
+
+### Demands, payments, and schedules
+
+1. A demand can be created for an eligible schedule that does not already have a non-cancelled demand.
+2. Manually recorded payments are immediately stored as `confirmed` and receive an issued receipt.
+3. If the payment is allocated to a demand, its allocation is capped at the demand's remaining principal balance. Any excess remains unallocated.
+4. A linked schedule displays `partially_paid` when confirmed allocations are greater than zero but below the demand principal, and `paid` when allocations reach the demand principal. Otherwise it remains `pending`.
+5. An advance/unallocated payment has no schedule association and therefore does not change an installment's status.
+
+The booking detail page derives displayed schedule status from confirmed allocations, including allocations created before this status calculation was added. The persisted schedule status is also refreshed when an allocated payment is recorded.
 
 ## Database overview
 
@@ -52,9 +76,10 @@ Database structure is maintained with Laravel migrations in `database/migrations
 | Customers | `customers`, `customer_addresses`, `customer_documents`, `customer_contacts`, `customer_notes` |
 | Bookings | `bookings`, `booking_applicants`, `booking_documents`, `booking_cancellations`, `booking_status_history`, `booking_charges`, `booking_payment_schedules`, `booking_initial_payments`, `booking_milestone_events` |
 | Payment schemes | `payment_schemes`, `payment_scheme_milestones` |
-| Lead management foundation | `lead_sources`, `leads`, `lead_activities`, `lead_assignments`, `follow_ups`, `site_visits`, `lead_status_history` |
-| Demand management foundation | `demands`, `demand_items`, `demand_documents`, `demand_status_history` |
-| Payment and receipt foundations | `payments`, `payment_allocations`, `payment_transactions`, `payment_adjustments`, `payment_reconciliation_records`, `receipts`, `receipt_documents`, `receipt_status_history` |
+| Walk-ins and lead foundation | `lead_sources`, `leads`, `lead_activities`, `lead_assignments`, `follow_ups`, `site_visits`, `lead_status_history` |
+| Demand collection | `demands`, `demand_items`, `demand_documents`, `demand_status_history` |
+| Payment and receipt collection | `payments`, `payment_allocations`, `receipts`, `receipt_documents`, `receipt_status_history` |
+| Payment infrastructure foundation | `payment_transactions`, `payment_adjustments`, `payment_reconciliation_records` |
 | Notifications and documents | `notification_templates`, `notification_logs`, `document_templates`, `generated_documents` |
 | Laravel infrastructure | `users`, `password_reset_tokens`, `sessions`, `cache`, `cache_locks`, `jobs`, `job_batches`, `failed_jobs` |
 
@@ -139,6 +164,8 @@ Application configuration is provided through `.env`; `.env.example` documents c
 - `APP_NAME`, `APP_ENV`, `APP_KEY`, `APP_URL` — application identity and runtime.
 - `DB_CONNECTION` and the corresponding driver values — database connection. The sample environment defaults to SQLite.
 - `CRM_SEED_USER_NAME`, `CRM_SEED_USER_EMAIL`, `CRM_SEED_USER_PASSWORD`, `CRM_SEED_USER_ROLE` — optional internal-user seeding.
+- `BOOKING_PAYMENT_TYPES`, `BOOKING_FUNDING_SOURCES`, `BOOKING_STAMP_DUTY_BASIS`, `BOOKING_DISPLAY_COMPONENTS`, `BOOKING_TDS_TREATMENT` — booking form options and pricing configuration.
+- Walk-in form options and default lead sources are maintained in `config/walk_ins.php`.
 - `SESSION_DRIVER`, `CACHE_STORE`, `QUEUE_CONNECTION` — Laravel session, cache, and queue backends.
 - `FILESYSTEM_DISK` — private/local, public, or configured S3 file storage.
 
@@ -151,27 +178,46 @@ php artisan serve            # Start the PHP development server
 php artisan migrate          # Apply pending database migrations
 php artisan db:seed          # Seed organization, roles, permissions, and optional user
 php artisan test             # Run the test suite
-vendor/bin/pint              # Format PHP files
+vendor/bin/pint --dirty      # Format modified PHP files
 npm run dev                  # Run Vite in development mode
 npm run build                # Build production frontend assets
 ```
 
+For focused verification, pass a feature test file to Artisan, for example:
+
+```bash
+php artisan test --compact tests/Feature/NewBookingTest.php
+php artisan test --compact tests/Feature/WalkInManagementTest.php
+```
+
 ## HTTP and API routes
 
-The primary browser workflows include:
+Primary browser routes include (`/login` is public; the CRM workflows require authentication):
 
 - `/login` — sign in
-- `/projects` — project management
+- `/dashboard` — operational metrics and conversion overview
+- `/walk-ins` — prospect capture and management
+- `/projects` — project management and configuration
 - `/inventory` — inventory list, filters, and export
+- `/bookings` — booking list
 - `/bookings/create` — create a booking
-- `/bookings/{booking}` — booking details
+- `/bookings/{booking}` and `/bookings/{booking}/edit` — booking details and edits
+- `/bookings/{booking}/create-demand` — create a demand for an eligible schedule
+- `/bookings/{booking}/record-payment` — record a payment
+- `/payments` — searchable/filterable payment history
 - `/payment-schemes` — payment scheme management
 
-Authenticated JSON endpoints are under `/api` and include project/unit availability, unit details, payment scheme and milestone lookups, channel partners, PAN format verification, and booking creation. Routes are declared in `routes/web.php`; permissions are enforced by route middleware. Use `php artisan route:list` for the complete current route list.
+Authenticated JSON endpoints are under `/api` and include dashboard metrics, walk-in CRUD/conversion, project and unit availability, payment scheme and milestone lookups, channel partners, PAN format verification, booking creation, and eligible-demand previews. Routes are declared in `routes/web.php`; route middleware and controller policies enforce access. Use `php artisan route:list` for the complete current route list.
 
 ## Authorization
 
-The database seeder defines the `administrator`, `sales`, and `accounts` roles and associates permissions with each. Administrators receive management permissions; sales and accounts roles receive narrower workflow access. Important permission groups include:
+The database seeder defines `administrator`, `sales`, and `accounts` roles:
+
+- **Administrator** — all seeded permissions.
+- **Sales** — dashboard and walk-in workflows (except delete/duplicate override), inventory and project viewing, booking view/create, and payment-scheme viewing.
+- **Accounts** — dashboard, booking viewing, payment viewing/management, and payment-scheme viewing.
+
+Important permissions include:
 
 - `projects.view`, `projects.create`, `projects.edit`, `projects.deactivate`
 - `projects.towers.manage`, `projects.unit-types.manage`, `projects.documents.manage`
@@ -179,38 +225,47 @@ The database seeder defines the `administrator`, `sales`, and `accounts` roles a
 - `bookings.view`, `bookings.create`
 - `payment-schemes.view`, `payment-schemes.manage`
 - `payments.view`, `payments.manage`
+- `walk-ins.view`, `walk-ins.create`, `walk-ins.edit`, `walk-ins.delete`, `walk-ins.convert`, `walk-ins.duplicates.override`
 
-Sensitive customer-document downloads require the separate `customer-documents.view-sensitive` permission. Adjust role assignments for the organization’s operational policy rather than granting permissions broadly.
+Sensitive customer-document downloads require `customer-documents.view-sensitive`. Some project document actions also perform permission checks in the controller. Adjust role assignments for the organization's operational policy rather than granting permissions broadly.
 
 ## Implementation notes
 
 - **Organization context:** `SingleOrganization` resolves the configured organization for the current CRM workflows; the schema includes organization membership relationships for future multi-organization workflows.
 - **Project context:** `CurrentProject` reads the selected project from the session, validates it against the organization, and falls back to an active project when needed.
 - **Project-scoped inventory:** unit records reference their project and configuration. Area values and default base pricing can come from the selected unit type.
-- **Booking pricing:** pricing and booking creation are handled in services to keep decimal calculations and persistence rules out of the views.
+- **Booking lifecycle:** creating a booking sets it to `confirmed` and reserves its unit; initial payment records remain independently `pending`. Booking edits update owner/customer and pricing data without changing that lifecycle status.
+- **Booking pricing:** pricing, creation, and updates are handled in services to keep decimal calculations and persistence rules out of the views.
 - **Payment scheme validation:** milestone percentages support up to four decimal places and must total exactly 100.0000%.
 - **Payment scheme versioning:** editing a scheme already referenced by bookings creates a new current version. Existing bookings keep their original scheme and schedule snapshot.
 - **Installment reconciliation:** percentage-based installments are allocated using cumulative rounded targets so the scheduled principal reconciles to the agreement value.
+- **Demand and payment status:** demands are linked to individual schedule rows. Confirmed payment allocations determine whether a linked schedule is pending, partially paid, or paid; unallocated advances are not assigned to a schedule automatically.
+- **Walk-in conversion:** walk-ins are stored in the lead domain, with duplicate detection, audit history, and conversion to a customer record. Booking creation remains a separate workflow.
 - **File handling:** project and customer documents use Laravel filesystem storage and permission checks. Configure a suitable private or cloud disk for deployments.
 
 ## Tests
 
-The test suite uses PHPUnit with an in-memory SQLite database, regardless of the developer’s configured local database:
+The test suite uses PHPUnit with the in-memory SQLite database configured in `phpunit.xml`, regardless of the developer's local database:
 
 ```bash
 php artisan test
 ```
 
-Feature tests cover booking creation and pricing, project and inventory management, payment scheme validation/versioning, authorization, project scoping, and related workflows. Tests use database refreshes and do not need a local MySQL database.
+Feature tests cover booking create/edit/list, demands and payment collection, payment history, project and inventory management, payment scheme validation/versioning, walk-in management/conversion, dashboard metrics, authorization, and organization/project scoping. They do not need a local MySQL database.
 
 ## Repository structure
 
 ```text
 app/
+  Console/Commands/    Internal user management commands
+  Contracts/           Integration contracts
   Http/Controllers/   Browser and API request handlers
+  Http/Middleware/    Permission middleware
   Http/Requests/      Request validation and authorization
+  Http/Resources/     API resources
   Models/             Eloquent models
-  Services/           Booking and payment scheme workflows
+  Policies/           Resource authorization policies
+  Services/           Booking, demand, payment, dashboard, and scheme workflows
   Support/            Organization/project context and shared domain helpers
 database/
   factories/          Model factories
@@ -219,9 +274,9 @@ database/
 resources/
   css/                 Tailwind entry point and frontend styles
   js/                  Frontend JavaScript entry point
-  views/               Blade pages and shared layouts
+  views/               Blade pages, layouts, and reusable components
 routes/
-  web.php              Browser and JSON route definitions
+  web.php              Browser and authenticated JSON route definitions
 tests/
   Feature/             Request-level and workflow tests
   Unit/                Isolated unit tests
