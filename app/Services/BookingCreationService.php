@@ -75,7 +75,7 @@ class BookingCreationService
                 $booking = Booking::query()->create([
                     'organization_id' => $organizationId, 'project_id' => $unit->project_id, 'unit_id' => $unit->id,
                     'customer_id' => $primary, 'payment_scheme_id' => $scheme->id, 'channel_partner_id' => $partnerId,
-                    'booking_number' => $bookingNumber, 'booking_date' => $now->toDateString(), 'booking_status' => 'pending',
+                    'booking_number' => $bookingNumber, 'booking_date' => $now->toDateString(), 'booking_status' => 'confirmed',
                     'base_price' => $unit->base_price, 'discount_amount' => '0.00', 'additional_charges' => $pricing['other_charges'],
                     'tax_amount' => $this->sumAmounts($pricing['gst_amount'], $pricing['other_charges_gst']),
                     'agreement_value' => $pricing['agreement_value'], 'token_amount' => '0.00', 'assigned_to' => $user->id,
@@ -116,7 +116,7 @@ class BookingCreationService
                 DB::table('units')->whereIn('id', array_filter([$unit->id, $jodiUnit?->id]))->update(['status' => 'reserved', 'updated_at' => now()]);
                 DB::table('booking_status_history')->insert([
                     'organization_id' => $organizationId, 'booking_id' => $bookingId, 'old_status' => null,
-                    'new_status' => 'pending', 'changed_by' => $user->id, 'remarks' => 'Created from New Booking form; initial payments are pending.', 'created_at' => now(),
+                    'new_status' => 'confirmed', 'changed_by' => $user->id, 'remarks' => 'Created from New Booking form; initial payments are pending.', 'created_at' => now(),
                 ]);
                 DB::table('audit_logs')->insert([
                     'organization_id' => $organizationId, 'user_id' => $user->id, 'action' => 'booking.created',

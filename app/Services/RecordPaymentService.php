@@ -91,6 +91,8 @@ class RecordPaymentService
                         ->join('payments', 'payments.id', '=', 'payment_allocations.payment_id')
                         ->where('payment_allocations.organization_id', $organizationId)
                         ->where('payment_allocations.demand_id', $demandId)
+                        ->where('payments.organization_id', $organizationId)
+                        ->where('payments.booking_id', $bookingId)
                         ->where('payments.status', 'confirmed')
                         ->sum('payment_allocations.amount_allocated');
 
@@ -108,6 +110,32 @@ class RecordPaymentService
                             'created_at' => $now,
                             'updated_at' => $now,
                         ]);
+                    }
+
+                    if ($demand->booking_payment_schedule_id) {
+                        $allocatedAmount = (float) DB::table('payment_allocations')
+                            ->join('payments', 'payments.id', '=', 'payment_allocations.payment_id')
+                            ->where('payment_allocations.organization_id', $organizationId)
+                            ->where('payment_allocations.demand_id', $demandId)
+                            ->where('payments.organization_id', $organizationId)
+                            ->where('payments.booking_id', $bookingId)
+                            ->where('payments.status', 'confirmed')
+                            ->sum('payment_allocations.amount_allocated');
+
+                        $scheduleStatus = match (true) {
+                            $allocatedAmount <= 0 => 'pending',
+                            $allocatedAmount >= (float) $demand->principal_amount => 'paid',
+                            default => 'partially_paid',
+                        };
+
+                        DB::table('booking_payment_schedules')
+                            ->where('organization_id', $organizationId)
+                            ->where('booking_id', $bookingId)
+                            ->where('id', $demand->booking_payment_schedule_id)
+                            ->update([
+                                'status' => $scheduleStatus,
+                                'updated_at' => $now,
+                            ]);
                     }
                 }
             }

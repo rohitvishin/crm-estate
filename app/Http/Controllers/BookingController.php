@@ -11,6 +11,7 @@ use App\Services\PanVerificationService;
 use App\Services\RecordPaymentService;
 use App\Support\CurrentProject;
 use App\Support\SingleOrganization;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -30,11 +31,7 @@ class BookingController extends Controller
         $organizationId = $this->organization->id();
         $currentProject = $this->currentProject->current();
 
-        $query = DB::table('bookings')
-            ->join('projects', 'projects.id', '=', 'bookings.project_id')
-            ->join('units', 'units.id', '=', 'bookings.unit_id')
-            ->join('customers', 'customers.id', '=', 'bookings.customer_id')
-            ->where('bookings.organization_id', $organizationId)
+        $query = $this->bookingWithCoreDetailsQuery($organizationId)
             ->where('projects.organization_id', $organizationId)
             ->where('units.organization_id', $organizationId)
             ->where('customers.organization_id', $organizationId);
@@ -61,7 +58,7 @@ class BookingController extends Controller
         return view('bookings.index', compact('bookings', 'currentProject'));
     }
 
-    public function create(Request $request)
+    public function create(): View
     {
         $organizationId = $this->organization->id();
         $projects = DB::table('projects')->where('organization_id', $organizationId)
@@ -80,14 +77,7 @@ class BookingController extends Controller
     public function show(Request $request, int $booking): View
     {
         $organizationId = $this->organization->id();
-        $bookingRecord = DB::table('bookings')
-            ->join('projects', 'projects.id', '=', 'bookings.project_id')
-            ->join('units', 'units.id', '=', 'bookings.unit_id')
-            ->join('customers', 'customers.id', '=', 'bookings.customer_id')
-            ->leftJoin('towers', 'towers.id', '=', 'units.tower_id')
-            ->leftJoin('payment_schemes', 'payment_schemes.id', '=', 'bookings.payment_scheme_id')
-            ->leftJoin('channel_partners', 'channel_partners.id', '=', 'bookings.channel_partner_id')
-            ->where('bookings.organization_id', $organizationId)
+        $bookingRecord = $this->bookingDetailsQuery($organizationId)
             ->where('projects.organization_id', $organizationId)
             ->where('units.organization_id', $organizationId)
             ->where('customers.organization_id', $organizationId)
@@ -130,8 +120,37 @@ class BookingController extends Controller
                 'customers.alternate_phone',
                 'customers.date_of_birth',
             ]);
-        $schedules = DB::table('booking_payment_schedules')->where('organization_id', $organizationId)
-            ->where('booking_id', $booking)->orderBy('installment_number')->get();
+        $confirmedAllocations = DB::table('demands')
+            ->join('payment_allocations', 'payment_allocations.demand_id', '=', 'demands.id')
+            ->join('payments', 'payments.id', '=', 'payment_allocations.payment_id')
+            ->where('demands.organization_id', $organizationId)
+            ->where('demands.booking_id', $booking)
+            ->where('payment_allocations.organization_id', $organizationId)
+            ->where('payments.organization_id', $organizationId)
+            ->where('payments.booking_id', $booking)
+            ->where('payments.status', 'confirmed')
+            ->groupBy('demands.booking_payment_schedule_id')
+            ->select('demands.booking_payment_schedule_id')
+            ->selectRaw('SUM(payment_allocations.amount_allocated) as allocated_amount');
+
+        $schedules = DB::table('booking_payment_schedules')
+            ->leftJoinSub($confirmedAllocations, 'confirmed_allocations', function ($join) {
+                $join->on('confirmed_allocations.booking_payment_schedule_id', '=', 'booking_payment_schedules.id');
+            })
+            ->where('booking_payment_schedules.organization_id', $organizationId)
+            ->where('booking_payment_schedules.booking_id', $booking)
+            ->orderBy('booking_payment_schedules.installment_number')
+            ->select('booking_payment_schedules.*')
+            ->selectRaw("
+                CASE
+                    WHEN COALESCE(confirmed_allocations.allocated_amount, 0) <= 0
+                        THEN booking_payment_schedules.status
+                    WHEN confirmed_allocations.allocated_amount >= booking_payment_schedules.principal_amount
+                        THEN 'paid'
+                    ELSE 'partially_paid'
+                END AS display_status
+            ")
+            ->get();
 
         $payments = DB::table('payments')
             ->leftJoin('receipts', function ($join) use ($organizationId) {
@@ -207,11 +226,7 @@ class BookingController extends Controller
         $organizationId = $this->organization->id();
 
         // Confirm the booking belongs to this org
-        $exists = DB::table('bookings')
-            ->where('organization_id', $organizationId)
-            ->where('id', $booking)
-            ->exists();
-        abort_unless($exists, 404);
+        $this->ensureBookingExists($organizationId, $booking);
 
         $attachmentPath = null;
         $attachmentName = null;
@@ -243,17 +258,10 @@ class BookingController extends Controller
 
     // ── EDIT BOOKING ────────────────────────────────────────────────────
 
-    public function edit(Request $request, int $booking): View
+    public function edit(int $booking): View
     {
         $organizationId = $this->organization->id();
-        $bookingRecord = DB::table('bookings')
-            ->join('projects', 'projects.id', '=', 'bookings.project_id')
-            ->join('units', 'units.id', '=', 'bookings.unit_id')
-            ->join('customers', 'customers.id', '=', 'bookings.customer_id')
-            ->leftJoin('towers', 'towers.id', '=', 'units.tower_id')
-            ->leftJoin('payment_schemes', 'payment_schemes.id', '=', 'bookings.payment_scheme_id')
-            ->leftJoin('channel_partners', 'channel_partners.id', '=', 'bookings.channel_partner_id')
-            ->where('bookings.organization_id', $organizationId)
+        $bookingRecord = $this->bookingDetailsQuery($organizationId)
             ->where('bookings.id', $booking)
             ->first([
                 'bookings.*',
@@ -313,11 +321,7 @@ class BookingController extends Controller
     public function update(UpdateBookingRequest $request, int $booking, BookingUpdateService $service): RedirectResponse
     {
         $organizationId = $this->organization->id();
-        $exists = DB::table('bookings')
-            ->where('organization_id', $organizationId)
-            ->where('id', $booking)
-            ->exists();
-        abort_unless($exists, 404);
+        $this->ensureBookingExists($organizationId, $booking);
 
         $service->update($request, $booking);
 
@@ -328,14 +332,10 @@ class BookingController extends Controller
 
     // ── RECORD PAYMENT ───────────────────────────────────────────────────
 
-    public function recordPayment(Request $request, int $booking): View
+    public function recordPayment(int $booking): View
     {
         $organizationId = $this->organization->id();
-        $bookingRecord = DB::table('bookings')
-            ->join('projects', 'projects.id', '=', 'bookings.project_id')
-            ->join('units', 'units.id', '=', 'bookings.unit_id')
-            ->join('customers', 'customers.id', '=', 'bookings.customer_id')
-            ->where('bookings.organization_id', $organizationId)
+        $bookingRecord = $this->bookingWithCoreDetailsQuery($organizationId)
             ->where('bookings.id', $booking)
             ->first([
                 'bookings.id', 'bookings.booking_number', 'bookings.booking_status',
@@ -387,11 +387,7 @@ class BookingController extends Controller
         ]);
 
         $organizationId = $this->organization->id();
-        $exists = DB::table('bookings')
-            ->where('organization_id', $organizationId)
-            ->where('id', $booking)
-            ->exists();
-        abort_unless($exists, 404);
+        $this->ensureBookingExists($organizationId, $booking);
 
         $result = $service->record($request, $booking);
 
@@ -402,15 +398,11 @@ class BookingController extends Controller
 
     // ── CREATE DEMAND ────────────────────────────────────────────────────
 
-    public function createDemand(Request $request, int $booking, CreateDemandService $service): View
+    public function createDemand(int $booking, CreateDemandService $service): View
     {
         $organizationId = $this->organization->id();
-        $bookingRecord = DB::table('bookings')
-            ->join('projects', 'projects.id', '=', 'bookings.project_id')
-            ->join('units', 'units.id', '=', 'bookings.unit_id')
-            ->join('customers', 'customers.id', '=', 'bookings.customer_id')
+        $bookingRecord = $this->bookingWithCoreDetailsQuery($organizationId)
             ->leftJoin('payment_schemes', 'payment_schemes.id', '=', 'bookings.payment_scheme_id')
-            ->where('bookings.organization_id', $organizationId)
             ->where('bookings.id', $booking)
             ->first([
                 'bookings.id', 'bookings.booking_number', 'bookings.booking_date',
@@ -437,11 +429,7 @@ class BookingController extends Controller
         ]);
 
         $organizationId = $this->organization->id();
-        $exists = DB::table('bookings')
-            ->where('organization_id', $organizationId)
-            ->where('id', $booking)
-            ->exists();
-        abort_unless($exists, 404);
+        $this->ensureBookingExists($organizationId, $booking);
 
         $result = $service->create($request, $booking);
 
@@ -452,14 +440,10 @@ class BookingController extends Controller
 
     // ── API: Eligible demand schedules ───────────────────────────────────
 
-    public function eligibleDemands(Request $request, int $booking, CreateDemandService $service): JsonResponse
+    public function eligibleDemands(int $booking, CreateDemandService $service): JsonResponse
     {
         $organizationId = $this->organization->id();
-        $exists = DB::table('bookings')
-            ->where('organization_id', $organizationId)
-            ->where('id', $booking)
-            ->exists();
-        abort_unless($exists, 404);
+        $this->ensureBookingExists($organizationId, $booking);
 
         return response()->json($service->eligibleSchedules($booking)->values());
     }
@@ -467,11 +451,7 @@ class BookingController extends Controller
     public function demandPreview(Request $request, int $booking, CreateDemandService $service): JsonResponse
     {
         $organizationId = $this->organization->id();
-        $exists = DB::table('bookings')
-            ->where('organization_id', $organizationId)
-            ->where('id', $booking)
-            ->exists();
-        abort_unless($exists, 404);
+        $this->ensureBookingExists($organizationId, $booking);
 
         $scheduleId = (int) $request->query('schedule_id', 0);
         $preview = $service->preview($booking, $scheduleId);
@@ -481,7 +461,7 @@ class BookingController extends Controller
 
     // ─────────────────────────────────────────────────────────────────────
 
-    public function projects(Request $request): JsonResponse
+    public function projects(): JsonResponse
     {
         $organizationId = $this->organization->id();
 
@@ -490,7 +470,7 @@ class BookingController extends Controller
             ->orderBy('name')->get(['id', 'name', 'code']));
     }
 
-    public function availableUnits(Request $request, int $project): JsonResponse
+    public function availableUnits(int $project): JsonResponse
     {
         $organizationId = $this->organization->id();
         $query = DB::table('units')->join('projects', 'projects.id', '=', 'units.project_id')
@@ -513,7 +493,7 @@ class BookingController extends Controller
         ]));
     }
 
-    public function unit(Request $request, int $unit): JsonResponse
+    public function unit(int $unit): JsonResponse
     {
         $organizationId = $this->organization->id();
         $item = DB::table('units')->leftJoin('towers', 'towers.id', '=', 'units.tower_id')
@@ -620,17 +600,46 @@ class BookingController extends Controller
 
     public function document(Request $request, int $document): mixed
     {
-        $organizationId = $this->organizations->id($request->user());
+        $organizationId = $this->organization->id();
         $authorized = $request->user()->hasPermission('customer-documents.view-sensitive');
         abort_unless($authorized, 403);
         $record = DB::table('customer_documents')->where('organization_id', $organizationId)->where('id', $document)
             ->whereExists(fn ($query) => $query->selectRaw('1')->from('booking_applicants')
                 ->join('bookings', 'bookings.id', '=', 'booking_applicants.booking_id')
                 ->whereColumn('booking_applicants.customer_id', 'customer_documents.customer_id')
+                ->where('booking_applicants.organization_id', $organizationId)
                 ->where('bookings.organization_id', $organizationId))
             ->first();
         abort_unless($record && Storage::disk('local')->exists($record->file_path), 404);
 
         return Storage::disk('local')->download($record->file_path);
+    }
+
+    private function bookingWithCoreDetailsQuery(int $organizationId): Builder
+    {
+        return DB::table('bookings')
+            ->join('projects', 'projects.id', '=', 'bookings.project_id')
+            ->join('units', 'units.id', '=', 'bookings.unit_id')
+            ->join('customers', 'customers.id', '=', 'bookings.customer_id')
+            ->where('bookings.organization_id', $organizationId);
+    }
+
+    private function bookingDetailsQuery(int $organizationId): Builder
+    {
+        return $this->bookingWithCoreDetailsQuery($organizationId)
+            ->leftJoin('towers', 'towers.id', '=', 'units.tower_id')
+            ->leftJoin('payment_schemes', 'payment_schemes.id', '=', 'bookings.payment_scheme_id')
+            ->leftJoin('channel_partners', 'channel_partners.id', '=', 'bookings.channel_partner_id');
+    }
+
+    private function ensureBookingExists(int $organizationId, int $bookingId): void
+    {
+        abort_unless(
+            DB::table('bookings')
+                ->where('organization_id', $organizationId)
+                ->where('id', $bookingId)
+                ->exists(),
+            404
+        );
     }
 }

@@ -369,7 +369,7 @@
                                     <td>{{ number_format((float) $sch->principal_amount, 2, '.', ',') }}</td>
                                     <td>{{ number_format((float) $sch->tax_amount, 2, '.', ',') }}</td>
                                     <td>{{ number_format((float) $sch->total_amount, 2, '.', ',') }}</td>
-                                    <td><span class="pill {{ str($sch->status)->slug('_') }}">{{ str($sch->status)->replace('_', ' ')->title() }}</span></td>
+                                    <td><span class="pill {{ str($sch->display_status)->slug('_') }}">{{ str($sch->display_status)->replace('_', ' ')->title() }}</span></td>
                                 </tr>
                             @endforeach
                         </tbody>
