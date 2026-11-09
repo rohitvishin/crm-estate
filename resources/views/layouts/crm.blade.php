@@ -51,7 +51,9 @@
         @if(auth()->user()->hasPermission('bookings.create') || auth()->user()->hasPermission('bookings.view'))
             <a class="nav-link {{ request()->routeIs('bookings.*') ? 'active' : '' }}" href="{{ auth()->user()->hasPermission('bookings.view') ? route('bookings.index') : route('bookings.create') }}"><span class="icon">▤</span>Bookings</a>
         @endif
-        <a class="nav-link" href="#"><span class="icon">₹</span>Payments</a>
+        @if(auth()->user()->hasPermission('payments.view'))
+            <a class="nav-link {{ request()->routeIs('payments.*') ? 'active' : '' }}" href="{{ route('payments.index') }}"><span class="icon">₹</span>Payments</a>
+        @endif
         <div class="side-label" style="margin-top:24px">Management</div>
         @if(auth()->user()->hasPermission('payment-schemes.view'))
             <a class="nav-link {{ request()->routeIs('payment-schemes.*') ? 'active' : '' }}" href="{{ route('payment-schemes.index') }}"><span class="icon">◫</span>Payment Schemes</a>

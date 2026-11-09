@@ -4,6 +4,7 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BookingController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\InventoryController;
+use App\Http\Controllers\PaymentController;
 use App\Http\Controllers\PaymentSchemeController;
 use App\Http\Controllers\ProjectContextController;
 use App\Http\Controllers\ProjectManagementController;
@@ -32,6 +33,9 @@ Route::middleware('auth')->group(function () {
     Route::get('/dashboard', [DashboardController::class, 'index'])
         ->middleware('permission:dashboard.view')
         ->name('dashboard');
+    Route::get('/payments', [PaymentController::class, 'index'])
+        ->middleware('permission:payments.view')
+        ->name('payments.index');
 
     Route::get('/walk-ins', [WalkInController::class, 'index'])->name('walk-ins.index');
     Route::get('/walk-ins/create', [WalkInController::class, 'create'])->name('walk-ins.create');
