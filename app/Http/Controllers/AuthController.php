@@ -23,7 +23,8 @@ class AuthController extends Controller
             throw ValidationException::withMessages(['email' => 'This user is inactive or has no CRM role assigned. Contact your administrator.']);
         }
         $request->session()->regenerate();
-        return redirect()->intended(route('bookings.create'));
+
+        return redirect()->intended(route('home'));
     }
 
     public function logout(Request $request)
@@ -31,6 +32,7 @@ class AuthController extends Controller
         auth()->logout();
         $request->session()->invalidate();
         $request->session()->regenerateToken();
+
         return redirect()->route('login');
     }
 }

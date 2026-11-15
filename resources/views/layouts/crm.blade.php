@@ -17,7 +17,7 @@
 </head>
 <body>
 <header class="topbar">
-    <a class="brand" href="{{ auth()->user()->hasPermission('dashboard.view') ? route('dashboard') : (auth()->user()->hasPermission('projects.view') ? route('projects.index') : (auth()->user()->hasPermission('inventory.view') ? route('inventory.index') : route('bookings.create'))) }}">
+    <a class="brand" href="{{ route('home') }}">
         <span class="brand-mark">B</span>{{ config('app.name', 'Real Estate CRM') }}
     </a>
     <button class="menu-toggle" id="menuToggle" type="button" aria-label="Toggle sidebar" aria-expanded="true">☰</button>
@@ -60,6 +60,9 @@
         @endif
         @if(auth()->user()->hasPermission('projects.view'))
             <a class="nav-link {{ request()->routeIs('projects.*') ? 'active' : '' }}" href="{{ route('projects.index') }}"><span class="icon">▧</span>Project Management</a>
+        @endif
+        @if(auth()->user()->hasPermission('users.manage'))
+            <a class="nav-link {{ request()->routeIs('users.*') ? 'active' : '' }}" href="{{ route('users.index') }}"><span class="icon">♙</span>User Management</a>
         @endif
         <a class="nav-link" href="#"><span class="icon">?</span>Contact Us</a>
     </aside>

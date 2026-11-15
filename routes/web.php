@@ -8,6 +8,7 @@ use App\Http\Controllers\PaymentController;
 use App\Http\Controllers\PaymentSchemeController;
 use App\Http\Controllers\ProjectContextController;
 use App\Http\Controllers\ProjectManagementController;
+use App\Http\Controllers\UserManagementController;
 use App\Http\Controllers\WalkInController;
 use Illuminate\Support\Facades\Route;
 
@@ -16,10 +17,25 @@ Route::get('/', function () {
         return redirect()->route('login');
     }
 
-    return auth()->user()->hasPermission('dashboard.view')
-        ? redirect()->route('dashboard')
-        : redirect()->route('bookings.create');
-});
+    $user = auth()->user();
+    foreach ([
+        'dashboard.view' => 'dashboard',
+        'projects.view' => 'projects.index',
+        'inventory.view' => 'inventory.index',
+        'bookings.view' => 'bookings.index',
+        'bookings.create' => 'bookings.create',
+        'payments.view' => 'payments.index',
+        'walk-ins.view' => 'walk-ins.index',
+        'payment-schemes.view' => 'payment-schemes.index',
+        'users.manage' => 'users.index',
+    ] as $permission => $route) {
+        if ($user->hasPermission($permission)) {
+            return redirect()->route($route);
+        }
+    }
+
+    abort(403);
+})->name('home');
 
 Route::middleware('guest')->group(function () {
     Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
@@ -36,6 +52,13 @@ Route::middleware('auth')->group(function () {
     Route::get('/payments', [PaymentController::class, 'index'])
         ->middleware('permission:payments.view')
         ->name('payments.index');
+
+    Route::get('/users', [UserManagementController::class, 'index'])->middleware('permission:users.manage')->name('users.index');
+    Route::get('/users/create', [UserManagementController::class, 'create'])->middleware('permission:users.manage')->name('users.create');
+    Route::post('/users', [UserManagementController::class, 'store'])->middleware('permission:users.manage')->name('users.store');
+    Route::get('/users/{user}/edit', [UserManagementController::class, 'edit'])->middleware('permission:users.manage')->whereNumber('user')->name('users.edit');
+    Route::put('/users/{user}', [UserManagementController::class, 'update'])->middleware('permission:users.manage')->whereNumber('user')->name('users.update');
+    Route::patch('/users/{user}/status', [UserManagementController::class, 'updateStatus'])->middleware('permission:users.manage')->whereNumber('user')->name('users.status');
 
     Route::get('/walk-ins', [WalkInController::class, 'index'])->name('walk-ins.index');
     Route::get('/walk-ins/create', [WalkInController::class, 'create'])->name('walk-ins.create');
