@@ -37,6 +37,7 @@
             </div>
             <div class="actions full">
                 <button class="btn btn-primary" type="submit">Apply filters</button>
+                <button class="btn btn-outline" type="submit" formaction="{{ route('payments.export') }}">↓ Export</button>
                 <a class="btn btn-outline" href="{{ route('payments.index') }}">Clear filters</a>
             </div>
         </form>

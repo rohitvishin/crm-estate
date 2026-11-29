@@ -17,7 +17,10 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\View\View;
+use RuntimeException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class BookingController extends Controller
 {
@@ -31,16 +34,7 @@ class BookingController extends Controller
         $organizationId = $this->organization->id();
         $currentProject = $this->currentProject->current();
 
-        $query = $this->bookingWithCoreDetailsQuery($organizationId)
-            ->where('projects.organization_id', $organizationId)
-            ->where('units.organization_id', $organizationId)
-            ->where('customers.organization_id', $organizationId);
-
-        if ($currentProject) {
-            $query->where('bookings.project_id', $currentProject->id);
-        }
-
-        $bookings = $query
+        $bookings = $this->bookingListingQuery($organizationId, $currentProject?->id)
             ->select([
                 'bookings.id',
                 'bookings.booking_number',
@@ -56,6 +50,62 @@ class BookingController extends Controller
             ->paginate(20);
 
         return view('bookings.index', compact('bookings', 'currentProject'));
+    }
+
+    public function export(Request $request): StreamedResponse
+    {
+        $organizationId = $this->organization->id();
+        $filters = Validator::make($request->query(), [
+            'date_from' => ['nullable', 'date'],
+            'date_to' => ['nullable', 'date', 'after_or_equal:date_from'],
+        ])->validate();
+        $bookings = $this->bookingListingQuery($organizationId, $this->currentProject->current()?->id)
+            ->when(isset($filters['date_from']), fn (Builder $query) => $query->whereDate('bookings.booking_date', '>=', $filters['date_from']))
+            ->when(isset($filters['date_to']), fn (Builder $query) => $query->whereDate('bookings.booking_date', '<=', $filters['date_to']))
+            ->select([
+                'bookings.booking_number',
+                'bookings.booking_date',
+                'projects.name as project_name',
+                'units.unit_number',
+                'customers.first_name',
+                'customers.last_name',
+                'bookings.booking_status',
+                'bookings.agreement_value',
+            ])
+            ->orderByDesc('bookings.booking_date')
+            ->orderByDesc('bookings.id')
+            ->lazy(500);
+
+        return response()->streamDownload(function () use ($bookings): void {
+            $output = fopen('php://output', 'w');
+            if ($output === false) {
+                throw new RuntimeException('Unable to open the booking export stream.');
+            }
+
+            fputcsv($output, [
+                'Booking Number',
+                'Booking Date',
+                'Project',
+                'Unit Number',
+                'Customer',
+                'Status',
+                'Agreement Value (Rs.)',
+            ]);
+
+            foreach ($bookings as $booking) {
+                fputcsv($output, [
+                    $this->safeCsvValue((string) $booking->booking_number),
+                    $this->safeCsvValue((string) $booking->booking_date),
+                    $this->safeCsvValue((string) $booking->project_name),
+                    $this->safeCsvValue((string) $booking->unit_number),
+                    $this->safeCsvValue(trim($booking->first_name.' '.$booking->last_name)),
+                    $this->safeCsvValue(ucwords(str_replace('_', ' ', (string) $booking->booking_status))),
+                    $booking->agreement_value,
+                ]);
+            }
+
+            fclose($output);
+        }, 'bookings.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 
     public function create(): View
@@ -622,6 +672,20 @@ class BookingController extends Controller
             ->join('units', 'units.id', '=', 'bookings.unit_id')
             ->join('customers', 'customers.id', '=', 'bookings.customer_id')
             ->where('bookings.organization_id', $organizationId);
+    }
+
+    private function bookingListingQuery(int $organizationId, ?int $projectId): Builder
+    {
+        return $this->bookingWithCoreDetailsQuery($organizationId)
+            ->where('projects.organization_id', $organizationId)
+            ->where('units.organization_id', $organizationId)
+            ->where('customers.organization_id', $organizationId)
+            ->when($projectId, fn (Builder $query) => $query->where('bookings.project_id', $projectId));
+    }
+
+    private function safeCsvValue(?string $value): string
+    {
+        return preg_match('/^[\s]*[=+\-@]/', $value ?? '') ? "'".$value : ($value ?? '');
     }
 
     private function bookingDetailsQuery(int $organizationId): Builder

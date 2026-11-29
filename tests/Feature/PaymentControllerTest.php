@@ -57,6 +57,7 @@ class PaymentControllerTest extends TestCase
             ->assertOk()
             ->assertSee('Payment History')
             ->assertSee(route('payments.index'), false)
+            ->assertSee('formaction="'.route('payments.export').'"', false)
             ->assertSee('RCT-FIRST')
             ->assertSee('Aarav Owner')
             ->assertSee('GST')
@@ -86,15 +87,32 @@ class PaymentControllerTest extends TestCase
             ->assertOk()
             ->assertSee('RCT-SECOND')
             ->assertDontSee('RCT-FIRST');
+
+        DB::table('payments')
+            ->where('payment_number', 'PMT-Diya')
+            ->update(['transaction_reference' => '=HYPERLINK("https://example.test","Click")']);
+
+        $export = $this->get(route('payments.export', [
+            'date_from' => '2026-09-11',
+            'date_to' => '2026-09-20',
+        ]));
+        $export->assertDownload('payments.csv')->assertStreamed();
+        $csv = $export->streamedContent();
+        $this->assertStringContainsString('RCT-SECOND', $csv);
+        $this->assertStringContainsString("'=HYPERLINK", $csv);
+        $this->assertStringNotContainsString('RCT-FIRST', $csv);
+        $this->assertStringNotContainsString('RCT-OUTSIDE', $csv);
     }
 
     public function test_payment_history_requires_authentication_and_view_permission(): void
     {
         $this->get(route('payments.index'))->assertRedirect(route('login'));
+        $this->get(route('payments.export'))->assertRedirect(route('login'));
 
         $userWithoutPermission = User::factory()->create(['status' => 'active']);
 
         $this->actingAs($userWithoutPermission)->get(route('payments.index'))->assertForbidden();
+        $this->get(route('payments.export'))->assertForbidden();
     }
 
     public function test_payment_history_rejects_an_invalid_date_range(): void
@@ -104,6 +122,14 @@ class PaymentControllerTest extends TestCase
         $this->actingAs($user)
             ->from(route('payments.index'))
             ->get(route('payments.index', [
+                'date_from' => '2026-09-20',
+                'date_to' => '2026-09-10',
+            ]))
+            ->assertRedirect(route('payments.index'))
+            ->assertSessionHasErrors('date_to');
+
+        $this->from(route('payments.index'))
+            ->get(route('payments.export', [
                 'date_from' => '2026-09-20',
                 'date_to' => '2026-09-10',
             ]))

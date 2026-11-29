@@ -25,7 +25,9 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
+use RuntimeException;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class WalkInController extends Controller
 {
@@ -36,18 +38,7 @@ class WalkInController extends Controller
         Gate::authorize('viewAny', WalkIn::class);
 
         $budgetRanges = config('walk_ins.budget_ranges', []);
-        $validator = Validator::make($request->query(), [
-            'search' => ['nullable', 'string', 'max:100'],
-            'project_id' => ['nullable', 'integer'],
-            'assigned_to' => ['nullable', 'integer'],
-            'lead_source_id' => ['nullable', 'integer'],
-            'visit_from' => ['nullable', 'date'],
-            'visit_to' => ['nullable', 'date', 'after_or_equal:visit_from'],
-            'budget' => ['nullable', 'string', 'in:'.implode(',', array_keys($budgetRanges))],
-            'sort' => ['nullable', 'string', 'in:name,date,project,assigned'],
-            'direction' => ['nullable', 'string', 'in:asc,desc'],
-            'per_page' => ['nullable', 'integer', 'in:10,15,25,50,100'],
-        ]);
+        $validator = Validator::make($request->query(), $this->listingFilterRules($budgetRanges));
         if ($validator->fails() && $this->expectsJson($request)) {
             return response()->json([
                 'message' => $validator->errors()->first(),
@@ -56,40 +47,12 @@ class WalkInController extends Controller
         }
         $filters = $validator->validate();
         $organizationId = $this->organization->id();
-        $search = trim((string) ($filters['search'] ?? ''));
         $sort = $filters['sort'] ?? 'date';
         $direction = $filters['direction'] ?? 'desc';
         $perPage = (int) ($filters['per_page'] ?? 15);
 
-        $walkInQuery = WalkIn::query()
-            ->where('organization_id', $organizationId)
-            ->where('is_walk_in', true)
-            ->with($this->listingRelations())
-            ->when($search !== '', fn (Builder $query) => $query->where(
-                fn (Builder $searchQuery) => $searchQuery
-                    ->where('name', 'like', "%{$search}%")
-                    ->orWhere('phone', 'like', "%{$search}%")
-                    ->orWhere('email', 'like', "%{$search}%")
-                    ->orWhereHas('project', fn (Builder $projectQuery) => $projectQuery
-                        ->where('organization_id', $organizationId)
-                        ->where('name', 'like', "%{$search}%")),
-            ))
-            ->when(isset($filters['project_id']), fn (Builder $query) => $query->where('project_id', $filters['project_id']))
-            ->when(isset($filters['assigned_to']), fn (Builder $query) => $query->where('assigned_to', $filters['assigned_to']))
-            ->when(isset($filters['lead_source_id']), fn (Builder $query) => $query->where('lead_source_id', $filters['lead_source_id']))
-            ->when(isset($filters['visit_from']), fn (Builder $query) => $query->whereDate('visit_date', '>=', $filters['visit_from']))
-            ->when(isset($filters['visit_to']), fn (Builder $query) => $query->whereDate('visit_date', '<=', $filters['visit_to']));
-
-        if (isset($filters['budget'], $budgetRanges[$filters['budget']])) {
-            $range = $budgetRanges[$filters['budget']];
-            $walkInQuery
-                ->where('budget_min', $range['min'])
-                ->when(
-                    $range['max'] === null,
-                    fn (Builder $query) => $query->whereNull('budget_max'),
-                    fn (Builder $query) => $query->where('budget_max', $range['max']),
-                );
-        }
+        $walkInQuery = $this->listingQuery($organizationId, $filters, $budgetRanges)
+            ->with($this->listingRelations());
 
         $sortColumn = match ($sort) {
             'name' => 'name',
@@ -114,9 +77,72 @@ class WalkInController extends Controller
             ->count();
         $projects = Project::query()->where('organization_id', $organizationId)->whereIn('status', ['active', 'under_construction'])->orderBy('name')->get(['id', 'name']);
         $users = User::query()->where('status', 'active')->whereNotNull('role_id')->orderBy('name')->get(['id', 'name']);
-        $sources = LeadSource::query()->where('organization_id', $organizationId)->where('status', 'active')->orderBy('name')->get(['id', 'name']);
 
-        return view('walk-ins.index', compact('walkIns', 'totalWalkIns', 'projects', 'users', 'sources', 'filters', 'budgetRanges'));
+        return view('walk-ins.index', compact('walkIns', 'totalWalkIns', 'projects', 'users', 'filters', 'budgetRanges'));
+    }
+
+    public function export(Request $request): StreamedResponse
+    {
+        Gate::authorize('viewAny', WalkIn::class);
+
+        $budgetRanges = config('walk_ins.budget_ranges', []);
+        $filters = Validator::make($request->query(), $this->listingFilterRules($budgetRanges))->validate();
+        $organizationId = $this->organization->id();
+        $sort = $filters['sort'] ?? 'date';
+        $direction = $filters['direction'] ?? 'desc';
+        $sortColumn = match ($sort) {
+            'name' => 'name',
+            'project' => Project::query()->select('name')->whereColumn('projects.id', 'leads.project_id')
+                ->where('projects.organization_id', $organizationId),
+            'assigned' => User::query()->select('name')->whereColumn('users.id', 'leads.assigned_to'),
+            default => 'visit_date',
+        };
+        $walkIns = $this->listingQuery($organizationId, $filters, $budgetRanges)
+            ->with($this->listingRelations())
+            ->orderBy($sortColumn, $direction)
+            ->orderBy('id', $direction)
+            ->lazy(500);
+
+        return response()->streamDownload(function () use ($walkIns): void {
+            $output = fopen('php://output', 'w');
+            if ($output === false) {
+                throw new RuntimeException('Unable to open the walk-in export stream.');
+            }
+
+            fputcsv($output, [
+                'Sr. No.',
+                'Prospect Name',
+                'Primary Contact Number',
+                'Email Address',
+                'Interested Project',
+                'Interested In',
+                'Budget',
+                'Location Preferred',
+                'Discovery Source',
+                'Assigned To',
+                'Visit Date',
+                'Created Date',
+            ]);
+
+            foreach ($walkIns as $walkIn) {
+                fputcsv($output, [
+                    $this->safeCsvValue($walkIn->serial_number),
+                    $this->safeCsvValue($walkIn->name),
+                    $this->safeCsvValue($walkIn->phone),
+                    $this->safeCsvValue($walkIn->email),
+                    $this->safeCsvValue($walkIn->project?->name),
+                    $this->safeCsvValue($walkIn->interested_in),
+                    $this->safeCsvValue($walkIn->budget_label),
+                    $this->safeCsvValue($walkIn->location_preferred),
+                    $this->safeCsvValue($walkIn->discoverySource?->name),
+                    $this->safeCsvValue($walkIn->assignedUser?->name),
+                    $this->safeCsvValue($walkIn->visit_date?->format('Y-m-d')),
+                    $this->safeCsvValue($walkIn->created_at?->format('Y-m-d')),
+                ]);
+            }
+
+            fclose($output);
+        }, 'walk-ins.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 
     public function create(): View
@@ -471,6 +497,70 @@ class WalkInController extends Controller
     private function expectsJson(Request $request): bool
     {
         return $request->expectsJson() || $request->is('api/*');
+    }
+
+    /**
+     * @param  array<string, array{label: string, min: string, max: ?string}>  $budgetRanges
+     * @return array<string, array<int, string>>
+     */
+    private function listingFilterRules(array $budgetRanges): array
+    {
+        return [
+            'search' => ['nullable', 'string', 'max:100'],
+            'project_id' => ['nullable', 'integer'],
+            'assigned_to' => ['nullable', 'integer'],
+            'lead_source_id' => ['nullable', 'integer'],
+            'visit_from' => ['nullable', 'date'],
+            'visit_to' => ['nullable', 'date', 'after_or_equal:visit_from'],
+            'budget' => ['nullable', 'string', 'in:'.implode(',', array_keys($budgetRanges))],
+            'sort' => ['nullable', 'string', 'in:name,date,project,assigned'],
+            'direction' => ['nullable', 'string', 'in:asc,desc'],
+            'per_page' => ['nullable', 'integer', 'in:10,15,25,50,100'],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     * @param  array<string, array{label: string, min: string, max: ?string}>  $budgetRanges
+     */
+    private function listingQuery(int $organizationId, array $filters, array $budgetRanges): Builder
+    {
+        $search = trim((string) ($filters['search'] ?? ''));
+        $query = WalkIn::query()
+            ->where('organization_id', $organizationId)
+            ->where('is_walk_in', true)
+            ->when($search !== '', fn (Builder $query) => $query->where(
+                fn (Builder $searchQuery) => $searchQuery
+                    ->where('name', 'like', "%{$search}%")
+                    ->orWhere('phone', 'like', "%{$search}%")
+                    ->orWhere('email', 'like', "%{$search}%")
+                    ->orWhereHas('project', fn (Builder $projectQuery) => $projectQuery
+                        ->where('organization_id', $organizationId)
+                        ->where('name', 'like', "%{$search}%")),
+            ))
+            ->when(isset($filters['project_id']), fn (Builder $query) => $query->where('project_id', $filters['project_id']))
+            ->when(isset($filters['assigned_to']), fn (Builder $query) => $query->where('assigned_to', $filters['assigned_to']))
+            ->when(isset($filters['lead_source_id']), fn (Builder $query) => $query->where('lead_source_id', $filters['lead_source_id']))
+            ->when(isset($filters['visit_from']), fn (Builder $query) => $query->whereDate('visit_date', '>=', $filters['visit_from']))
+            ->when(isset($filters['visit_to']), fn (Builder $query) => $query->whereDate('visit_date', '<=', $filters['visit_to']));
+
+        if (isset($filters['budget'], $budgetRanges[$filters['budget']])) {
+            $range = $budgetRanges[$filters['budget']];
+            $query
+                ->where('budget_min', $range['min'])
+                ->when(
+                    $range['max'] === null,
+                    fn (Builder $query) => $query->whereNull('budget_max'),
+                    fn (Builder $query) => $query->where('budget_max', $range['max']),
+                );
+        }
+
+        return $query;
+    }
+
+    private function safeCsvValue(?string $value): string
+    {
+        return preg_match('/^[\s]*[=+\-@]/', $value ?? '') ? "'".$value : ($value ?? '');
     }
 
     /**

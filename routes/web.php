@@ -52,6 +52,9 @@ Route::middleware('auth')->group(function () {
     Route::get('/payments', [PaymentController::class, 'index'])
         ->middleware('permission:payments.view')
         ->name('payments.index');
+    Route::get('/payments/export', [PaymentController::class, 'export'])
+        ->middleware('permission:payments.view')
+        ->name('payments.export');
 
     Route::get('/users', [UserManagementController::class, 'index'])->middleware('permission:users.manage')->name('users.index');
     Route::get('/users/create', [UserManagementController::class, 'create'])->middleware('permission:users.manage')->name('users.create');
@@ -61,6 +64,7 @@ Route::middleware('auth')->group(function () {
     Route::patch('/users/{user}/status', [UserManagementController::class, 'updateStatus'])->middleware('permission:users.manage')->whereNumber('user')->name('users.status');
 
     Route::get('/walk-ins', [WalkInController::class, 'index'])->name('walk-ins.index');
+    Route::get('/walk-ins/export', [WalkInController::class, 'export'])->name('walk-ins.export');
     Route::get('/walk-ins/create', [WalkInController::class, 'create'])->name('walk-ins.create');
     Route::post('/walk-ins', [WalkInController::class, 'store'])->name('walk-ins.store');
     Route::get('/walk-ins/{walkIn}/edit', [WalkInController::class, 'edit'])->whereNumber('walkIn')->name('walk-ins.edit');
@@ -76,6 +80,7 @@ Route::middleware('auth')->group(function () {
     Route::patch('/payment-schemes/{scheme}/status', [PaymentSchemeController::class, 'updateStatus'])->middleware('permission:payment-schemes.manage')->whereNumber('scheme')->name('payment-schemes.status');
 
     Route::get('/bookings', [BookingController::class, 'index'])->middleware('permission:bookings.view')->name('bookings.index');
+    Route::get('/bookings/export', [BookingController::class, 'export'])->middleware('permission:bookings.view')->name('bookings.export');
     Route::get('/bookings/create', [BookingController::class, 'create'])->middleware('permission:bookings.create')->name('bookings.create');
     Route::get('/bookings/{booking}', [BookingController::class, 'show'])->middleware('permission:bookings.view')->whereNumber('booking')->name('bookings.show');
     Route::get('/bookings/{booking}/edit', [BookingController::class, 'edit'])->middleware('permission:bookings.create')->whereNumber('booking')->name('bookings.edit');

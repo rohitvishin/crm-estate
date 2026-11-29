@@ -45,15 +45,6 @@
                 </select>
             </div>
             <div class="field">
-                <label for="lead_source_id">Discovery source</label>
-                <select class="control" id="lead_source_id" name="lead_source_id">
-                    <option value="">All sources</option>
-                    @foreach($sources as $source)
-                        <option value="{{ $source->id }}" @selected((string) ($filters['lead_source_id'] ?? '') === (string) $source->id)>{{ $source->name }}</option>
-                    @endforeach
-                </select>
-            </div>
-            <div class="field">
                 <label for="visit_from">Visit date from</label>
                 <input class="control" id="visit_from" type="date" name="visit_from" value="{{ $filters['visit_from'] ?? '' }}">
             </div>
@@ -70,18 +61,11 @@
                     @endforeach
                 </select>
             </div>
-            <div class="field">
-                <label for="per_page">Rows per page</label>
-                <select class="control" id="per_page" name="per_page">
-                    @foreach([10, 15, 25, 50, 100] as $pageSize)
-                        <option value="{{ $pageSize }}" @selected((int) ($filters['per_page'] ?? 15) === $pageSize)>{{ $pageSize }}</option>
-                    @endforeach
-                </select>
-            </div>
             <input type="hidden" name="sort" value="{{ $filters['sort'] ?? 'date' }}">
             <input type="hidden" name="direction" value="{{ $filters['direction'] ?? 'desc' }}">
             <div class="filter-actions">
                 <button class="btn btn-primary" type="submit">Apply filters</button>
+                <button class="btn btn-outline" type="submit" formaction="{{ route('walk-ins.export') }}">↓ Export to Excel</button>
                 <a class="btn btn-outline" href="{{ route('walk-ins.index') }}">Reset</a>
             </div>
         </form>

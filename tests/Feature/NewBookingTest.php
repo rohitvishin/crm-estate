@@ -50,6 +50,10 @@ class NewBookingTest extends TestCase
     {
         $organizationId = $this->authenticateSalesUser();
         $bookingId = $this->createBookingListRecord($organizationId, 'BK-2026-001', 'Lakeview');
+        DB::table('bookings')->where('id', $bookingId)->update(['booking_date' => '2026-03-10']);
+        $customerId = DB::table('bookings')->where('id', $bookingId)->value('customer_id');
+        DB::table('customers')->where('id', $customerId)
+            ->update(['first_name' => '=HYPERLINK("https://example.test","Click")']);
         $this->createBookingListRecord($organizationId, 'BK-2026-002', 'Zephyr');
 
         $otherOrganizationId = DB::table('organizations')->insertGetId([
@@ -66,9 +70,36 @@ class NewBookingTest extends TestCase
             ->assertSee('BK-2026-001')
             ->assertDontSee('BK-2026-002')
             ->assertDontSee('BK-2026-999')
+            ->assertSee('action="'.route('bookings.export').'"', false)
+            ->assertSee('name="date_from"', false)
+            ->assertSee('name="date_to"', false)
             ->assertSee('href="'.route('bookings.show', $bookingId).'"', false)
             ->assertSee('href="'.route('bookings.index').'"', false)
             ->assertSee('<a class="btn btn-primary" href="'.route('bookings.create').'">＋ New Booking</a>', false);
+
+        $export = $this->get(route('bookings.export', [
+            'date_from' => '2026-03-10',
+            'date_to' => '2026-03-10',
+        ]));
+        $export->assertDownload('bookings.csv')->assertStreamed();
+        $csv = $export->streamedContent();
+        $this->assertStringContainsString('BK-2026-001', $csv);
+        $this->assertStringContainsString("'=HYPERLINK", $csv);
+        $this->assertStringNotContainsString('BK-2026-002', $csv);
+        $this->assertStringNotContainsString('BK-2026-999', $csv);
+
+        $outsideRange = $this->get(route('bookings.export', [
+            'date_from' => '2026-03-11',
+            'date_to' => '2026-03-12',
+        ]));
+        $outsideRange->assertDownload('bookings.csv');
+        $this->assertStringNotContainsString('BK-2026-001', $outsideRange->streamedContent());
+
+        $this->from(route('bookings.index'))->get(route('bookings.export', [
+            'date_from' => '2026-03-11',
+            'date_to' => '2026-03-10',
+        ]))->assertRedirect(route('bookings.index'))
+            ->assertSessionHasErrors(['date_to']);
     }
 
     public function test_booking_edit_form_loads_and_update_persists_owner_and_pricing_changes(): void

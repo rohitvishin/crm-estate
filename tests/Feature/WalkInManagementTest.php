@@ -326,9 +326,79 @@ class WalkInManagementTest extends TestCase
         $this->assertDatabaseCount('leads', 1);
     }
 
+    public function test_walk_in_export_downloads_filtered_records_for_the_selected_date_range(): void
+    {
+        $user = $this->userWithPermissions(['walk-ins.view', 'walk-ins.create']);
+        $project = $this->createProject('Harbour Heights', 'HARBOUR');
+        $source = LeadSource::query()->firstOrFail();
+        $otherOrganizationId = DB::table('organizations')->insertGetId([
+            'name' => 'Other Organization',
+            'slug' => 'other-organization',
+            'status' => 'active',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $this->actingAs($user);
+
+        foreach ([
+            ['Before Range', '2026-10-31'],
+            ['Range Start', '2026-11-01'],
+            ['=HYPERLINK("https://example.test","Click")', '2026-11-02'],
+            ['Range End', '2026-11-03'],
+            ['After Range', '2026-11-04'],
+            ['Other Organization', '2026-11-02'],
+        ] as $index => [$name, $visitDate]) {
+            $this->post(route('walk-ins.store'), $this->validPayload($user, $project, $source, [
+                'name' => $name,
+                'email' => "walk-in-{$index}@example.test",
+                'phone' => '9876543'.str_pad((string) $index, 3, '0', STR_PAD_LEFT),
+                'visit_date' => $visitDate,
+                'submission_token' => (string) Str::uuid(),
+            ]))->assertRedirect();
+        }
+
+        WalkIn::query()->where('name', 'Other Organization')->firstOrFail()
+            ->forceFill(['organization_id' => $otherOrganizationId])
+            ->save();
+
+        $this->get(route('walk-ins.index', [
+            'visit_from' => '2026-11-01',
+            'visit_to' => '2026-11-03',
+        ]))->assertOk()
+            ->assertSee('formaction="'.route('walk-ins.export').'"', false)
+            ->assertDontSee('Rows per page')
+            ->assertDontSee('Discovery source');
+
+        $response = $this->get(route('walk-ins.export', [
+            'visit_from' => '2026-11-01',
+            'visit_to' => '2026-11-03',
+        ]));
+        $response->assertDownload('walk-ins.csv')->assertStreamed();
+
+        $rows = array_map('str_getcsv', explode("\n", trim($response->streamedContent())));
+        $this->assertSame('Prospect Name', $rows[0][1]);
+        $this->assertSame([
+            'Range End',
+            "'=HYPERLINK(\"https://example.test\",\"Click\")",
+            'Range Start',
+        ], array_column(array_slice($rows, 1), 1));
+    }
+
+    public function test_walk_in_export_rejects_a_date_range_with_end_before_start(): void
+    {
+        $user = $this->userWithPermissions(['walk-ins.view']);
+
+        $this->actingAs($user)->from(route('walk-ins.index'))->get(route('walk-ins.export', [
+            'visit_from' => '2026-11-03',
+            'visit_to' => '2026-11-01',
+        ]))->assertRedirect(route('walk-ins.index'))
+            ->assertSessionHasErrors(['visit_to']);
+    }
+
     public function test_walk_in_listing_requires_view_permission(): void
     {
         $this->actingAs(User::factory()->create())->get(route('walk-ins.index'))->assertForbidden();
+        $this->get(route('walk-ins.export'))->assertForbidden();
     }
 
     private function organizationId(): int
