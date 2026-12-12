@@ -1,7 +1,7 @@
 <?php
 
 namespace App\Http\Controllers;
-
+// test
 use App\Http\Requests\StoreBookingRequest;
 use App\Http\Requests\UpdateBookingRequest;
 use App\Services\BookingCreationService;
