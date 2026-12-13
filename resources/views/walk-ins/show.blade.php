@@ -52,6 +52,7 @@
             <div class="detail-item"><span>Enquired At</span><strong>{{ $walkIn->enquired_at ?? '—' }}</strong></div>
             <div class="detail-item"><span>Current Status</span><strong>{{ str($walkIn->status)->replace('_', ' ')->title() }}</strong></div>
             <div class="detail-item"><span>Assigned Salesperson</span><strong>{{ $walkIn->assignedUser?->name ?? '—' }}</strong></div>
+            <div class="detail-item"><span>Sourcing Manager</span><strong>{{ $walkIn->sourcingManager?->name ?? '—' }}</strong></div>
             @if($walkIn->customer_id)
                 <div class="detail-item"><span>Customer Record</span><strong>#{{ $walkIn->customer_id }}</strong></div>
             @endif

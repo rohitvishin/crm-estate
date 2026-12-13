@@ -389,6 +389,7 @@ class WalkInController extends Controller
             'unit_id',
             'lead_source_id',
             'assigned_to',
+            'sourcing_manager_id',
             'name',
             'email',
             'phone',
@@ -574,6 +575,7 @@ class WalkInController extends Controller
             'project' => fn (BelongsTo $query) => $query->where('organization_id', $organizationId)->select(['id', 'name']),
             'discoverySource' => fn (BelongsTo $query) => $query->where('organization_id', $organizationId)->select(['id', 'name']),
             'assignedUser:id,name',
+            'sourcingManager:id,name',
         ];
     }
 
@@ -616,7 +618,8 @@ class WalkInController extends Controller
                 ))->orderBy('name')->get(['id', 'name']),
             'users' => User::query()->where(fn (Builder $query) => $query
                 ->where(fn (Builder $active) => $active->where('status', 'active')->whereNotNull('role_id'))
-                ->when($walkIn->assigned_to, fn (Builder $active) => $active->orWhere('id', $walkIn->assigned_to)))
+                ->when($walkIn->assigned_to, fn (Builder $active) => $active->orWhere('id', $walkIn->assigned_to))
+                ->when($walkIn->sourcing_manager_id, fn (Builder $active) => $active->orWhere('id', $walkIn->sourcing_manager_id)))
                 ->orderBy('name')->get(['id', 'name']),
             'sources' => LeadSource::query()->where('organization_id', $organizationId)
                 ->where(fn (Builder $query) => $query->where('status', 'active')->when(

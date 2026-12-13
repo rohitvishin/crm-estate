@@ -428,6 +428,20 @@
                     <input type="hidden" name="save_channel_partner" value="1">
                 </div>
 
+                <div class="field" style="max-width:460px;margin-top:16px">
+                    <label class="wi-label" for="sourcing_manager_id"><span class="licon">👤</span> Sourcing Manager</label>
+                    <select class="control" id="sourcing_manager_id" name="sourcing_manager_id">
+                        <option value="">--Select Sourcing Manager--</option>
+                        @foreach($options['users'] as $user)
+                            <option value="{{ $user->id }}"
+                                @selected((string) old('sourcing_manager_id', $walkIn->sourcing_manager_id) === (string) $user->id)>
+                                {{ $user->name }}
+                            </option>
+                        @endforeach
+                    </select>
+                    @error('sourcing_manager_id')<div class="error">{{ $message }}</div>@enderror
+                </div>
+
             </div>{{-- /.wi-card-body --}}
         </div>{{-- /.wi-card --}}
 
