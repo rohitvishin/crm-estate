@@ -44,6 +44,11 @@ class WalkInResource extends JsonResource
                 'id' => $this->assignedUser->id,
                 'name' => $this->assignedUser->name,
             ] : null),
+            'sourcing_manager_id' => $this->sourcing_manager_id,
+            'sourcing_manager' => $this->whenLoaded('sourcingManager', fn (): ?array => $this->sourcingManager ? [
+                'id' => $this->sourcingManager->id,
+                'name' => $this->sourcingManager->name,
+            ] : null),
             'channel_partner' => [
                 'id' => $this->channel_partner_id,
                 'agent_name' => $this->channel_partner_agent_name,

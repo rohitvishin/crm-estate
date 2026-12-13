@@ -79,6 +79,11 @@ abstract class WalkInRequest extends FormRequest
                 Rule::exists('users', 'id')->where(fn ($query) => $query
                     ->where('status', 'active')->whereNotNull('role_id')),
             ],
+            'sourcing_manager_id' => [
+                'nullable',
+                Rule::exists('users', 'id')->where(fn ($query) => $query
+                    ->where('status', 'active')->whereNotNull('role_id')),
+            ],
             'channel_partner_id' => [
                 'nullable',
                 Rule::exists('channel_partners', 'id')->where('organization_id', $organizationId),

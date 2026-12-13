@@ -20,6 +20,7 @@ class WalkIn extends Model
         'customer_id',
         'lead_source_id',
         'assigned_to',
+        'sourcing_manager_id',
         'name',
         'email',
         'phone',
@@ -103,6 +104,10 @@ class WalkIn extends Model
         return $this->belongsTo(User::class, 'assigned_to');
     }
 
+    public function sourcingManager(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'sourcing_manager_id');
+    }
     public function channelPartner(): BelongsTo
     {
         return $this->belongsTo(ChannelPartner::class);
