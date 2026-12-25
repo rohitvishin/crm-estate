@@ -26,6 +26,7 @@ return [
         '1_to_2_crore' => ['label' => '₹1 crore – ₹2 crore', 'min' => '10000000.00', 'max' => '19999999.99'],
         '2_to_5_crore' => ['label' => '₹2 crore – ₹5 crore', 'min' => '20000000.00', 'max' => '49999999.99'],
         'over_5_crore' => ['label' => 'Above ₹5 crore', 'min' => '50000000.00', 'max' => null],
+        'open' => ['label' => 'Open', 'min' => null, 'max' => null],
     ],
     'default_sources' => [
         'Website',

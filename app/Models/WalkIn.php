@@ -39,6 +39,7 @@ class WalkIn extends Model
         'residential_contact',
         'office_contact',
         'residential_address',
+        'pin_code',
         'office_address',
         'location_preferred',
         'interested_in',
@@ -68,7 +69,7 @@ class WalkIn extends Model
     public function getBudgetLabelAttribute(): string
     {
         foreach (config('walk_ins.budget_ranges', []) as $range) {
-            if ((string) $this->budget_min === $range['min'] && $this->budget_max === $range['max']) {
+            if ($this->budget_min === $range['min'] && $this->budget_max === $range['max']) {
                 return $range['label'];
             }
         }

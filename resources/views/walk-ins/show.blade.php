@@ -71,6 +71,7 @@
             <div class="detail-item"><span>Residential Contact</span><strong>{{ $walkIn->residential_contact ?: '—' }}</strong></div>
             <div class="detail-item"><span>Office Contact</span><strong>{{ $walkIn->office_contact ?: '—' }}</strong></div>
             <div class="detail-item full"><span>Residential Address</span><strong>{{ $walkIn->residential_address }}</strong></div>
+            <div class="detail-item"><span>Pin Code</span><strong>{{ $walkIn->pin_code ?: '—' }}</strong></div>
             <div class="detail-item full"><span>Office Address</span><strong>{{ $walkIn->office_address ?: '—' }}</strong></div>
         </div>
     </section>

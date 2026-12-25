@@ -396,6 +396,7 @@ class WalkInController extends Controller
             'residential_contact',
             'office_contact',
             'residential_address',
+            'pin_code',
             'office_address',
             'location_preferred',
             'interested_in',
@@ -463,6 +464,31 @@ class WalkInController extends Controller
         ];
     }
 
+    public function checkPhone(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'phone' => ['required', 'string', 'max:50'],
+            'exclude' => ['nullable', 'integer'],
+        ]);
+        $normalized = preg_replace('/\D+/', '', $data['phone']);
+        if (strlen($normalized) < 8) {
+            return response()->json(['exists' => false, 'projects' => []]);
+        }
+        $projects = DB::table('leads')
+            ->leftJoin('projects', 'projects.id', '=', 'leads.project_id')
+            ->where('leads.organization_id', $this->organization->id())
+            ->whereNull('leads.deleted_at')
+            ->when($data['exclude'] ?? null, fn ($query, $id) => $query->where('leads.id', '!=', $id))
+            ->where(fn ($query) => $query
+                ->whereRaw('RIGHT(leads.normalized_phone, 10) = ?', [substr($normalized, -10)])
+                ->orWhere('leads.phone', $data['phone']))
+            ->pluck('projects.name')
+            ->map(fn ($name) => $name ?: 'an unspecified project')
+            ->unique()
+            ->values();
+
+        return response()->json(['exists' => $projects->isNotEmpty(), 'projects' => $projects]);
+    }
     public function towersByProject(Request $request, int $project): JsonResponse
     {
         $organizationId = $this->organization->id();
@@ -479,10 +505,14 @@ class WalkInController extends Controller
     {
         $organizationId = $this->organization->id();
         $units = DB::table('units')
-            ->where('organization_id', $organizationId)
-            ->where('tower_id', $tower)
-            ->orderBy('unit_number')
-            ->get(['id', 'unit_number', 'status', 'saleable_area', 'base_price']);
+            ->leftJoin('unit_types', 'unit_types.id', '=', 'units.unit_type_id')
+            ->where('units.organization_id', $organizationId)
+            ->where('units.tower_id', $tower)
+            ->orderBy('units.unit_number')
+            ->get([
+                'units.id', 'units.unit_number', 'units.status', 'units.saleable_area', 'units.base_price',
+                'unit_types.configuration', 'unit_types.name as unit_type_name',
+            ]);
 
         return response()->json($units);
     }
@@ -548,7 +578,11 @@ class WalkInController extends Controller
         if (isset($filters['budget'], $budgetRanges[$filters['budget']])) {
             $range = $budgetRanges[$filters['budget']];
             $query
-                ->where('budget_min', $range['min'])
+                ->when(
+                    $range['min'] === null,
+                    fn (Builder $query) => $query->whereNull('budget_min'),
+                    fn (Builder $query) => $query->where('budget_min', $range['min']),
+                )
                 ->when(
                     $range['max'] === null,
                     fn (Builder $query) => $query->whereNull('budget_max'),

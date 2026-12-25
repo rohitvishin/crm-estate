@@ -278,7 +278,7 @@
 
             const formatNumber = value => new Intl.NumberFormat().format(Number(value || 0));
             const formatBudget = (minimum, maximum) => {
-                if (minimum === null || minimum === undefined || minimum === '') return '—';
+                if (minimum === null || minimum === undefined || minimum === '') return (maximum === null || maximum === undefined || maximum === '') ? 'Open' : '—';
                 const format = value => new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 }).format(Number(value));
                 return maximum === null || maximum === undefined || maximum === ''
                     ? `₹${format(minimum)}+`

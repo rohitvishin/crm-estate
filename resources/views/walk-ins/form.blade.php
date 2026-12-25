@@ -60,7 +60,7 @@
         $budgetValue = old('budget');
         if ($budgetValue === null && $isEditing) {
             foreach ($options['budgetRanges'] as $key => $range) {
-                if ((string) $walkIn->budget_min === $range['min'] && $walkIn->budget_max === $range['max']) {
+                if ($walkIn->budget_min === $range['min'] && $walkIn->budget_max === $range['max']) {
                     $budgetValue = $key;
                     break;
                 }
@@ -132,8 +132,8 @@
                         @error('visit_date')<div class="error">{{ $message }}</div>@enderror
                     </div>
                     <div class="field">
-                        <label class="wi-label" for="enquired_at"><span class="licon">📍</span> Enquired at <span class="required">*</span></label>
-                        <select class="control" id="enquired_at" name="enquired_at" required>
+                        <label class="wi-label" for="enquired_at"><span class="licon">📍</span> Enquired at</label>
+                        <select class="control" id="enquired_at" name="enquired_at">
                             <option value="">--Select--</option>
                             @foreach($options['enquiredAtOptions'] as $enquiryLocation)
                                 <option value="{{ $enquiryLocation }}"
@@ -150,9 +150,9 @@
                 <div class="wi-group wi-section-gap"><span class="wi-group-icon">📞</span> Communication</div>
                 <div class="grid">
                     <div class="field span2">
-                        <label class="wi-label" for="email"><span class="licon">✉</span> Email address <span class="required">*</span></label>
+                        <label class="wi-label" for="email"><span class="licon">✉</span> Email address</label>
                         <div class="input-chip">
-                            <input class="control" id="email" name="email" type="email" maxlength="255" required
+                            <input class="control" id="email" name="email" type="email" maxlength="255"
                                    value="{{ old('email', $walkIn->email) }}"
                                    placeholder="example@email.com" autocomplete="email">
                             <button type="button" class="chip-btn" title="Verify email" tabindex="-1">✉</button>
@@ -164,21 +164,8 @@
                         <input class="control" id="phone" name="phone" type="tel" maxlength="50" required
                                value="{{ old('phone', $walkIn->phone) }}"
                                placeholder="Mobile Number" autocomplete="tel">
+                        <div class="error" id="phoneExistsMsg" hidden></div>
                         @error('phone')<div class="error">{{ $message }}</div>@enderror
-                    </div>
-                    <div class="field">
-                        <label class="wi-label" for="residential_contact"><span class="licon">🏠</span> Residential Contact</label>
-                        <input class="control" id="residential_contact" name="residential_contact" type="tel" maxlength="50"
-                               value="{{ old('residential_contact', $walkIn->residential_contact) }}"
-                               placeholder="Optional">
-                        @error('residential_contact')<div class="error">{{ $message }}</div>@enderror
-                    </div>
-                    <div class="field">
-                        <label class="wi-label" for="office_contact"><span class="licon">🏢</span> Office Contact</label>
-                        <input class="control" id="office_contact" name="office_contact" type="tel" maxlength="50"
-                               value="{{ old('office_contact', $walkIn->office_contact) }}"
-                               placeholder="Optional">
-                        @error('office_contact')<div class="error">{{ $message }}</div>@enderror
                     </div>
                     <div class="field span2">
                         <label class="wi-label" for="residential_address"><span class="licon">🏠</span> Residential Address <span class="required">*</span></label>
@@ -186,11 +173,12 @@
                                   placeholder="Enter residential address">{{ old('residential_address', $walkIn->residential_address) }}</textarea>
                         @error('residential_address')<div class="error">{{ $message }}</div>@enderror
                     </div>
-                    <div class="field span2">
-                        <label class="wi-label" for="office_address"><span class="licon">🏢</span> Office Address</label>
-                        <textarea class="control textarea" id="office_address" name="office_address"
-                                  placeholder="Enter office address">{{ old('office_address', $walkIn->office_address) }}</textarea>
-                        @error('office_address')<div class="error">{{ $message }}</div>@enderror
+                    <div class="field">
+                        <label class="wi-label" for="pin_code"><span class="licon">📮</span> Pin Code</label>
+                        <input class="control" id="pin_code" name="pin_code" inputmode="numeric" maxlength="6" pattern="[0-9]{6}"
+                               value="{{ old('pin_code', $walkIn->pin_code) }}"
+                               placeholder="Optional" autocomplete="postal-code">
+                        @error('pin_code')<div class="error">{{ $message }}</div>@enderror
                     </div>
                 </div>
 
@@ -238,8 +226,8 @@
                         @error('budget')<div class="error">{{ $message }}</div>@enderror
                     </div>
                     <div class="field">
-                        <label class="wi-label" for="reason_for_purchase">Reason for Purchase <span class="required">*</span></label>
-                        <select class="control" id="reason_for_purchase" name="reason_for_purchase" required>
+                        <label class="wi-label" for="reason_for_purchase">Reason for Purchase</label>
+                        <select class="control" id="reason_for_purchase" name="reason_for_purchase">
                             <option value="">--Select--</option>
                             @foreach($options['reasonsForPurchase'] as $reason)
                                 <option value="{{ $reason }}"
@@ -604,7 +592,8 @@
                 return;
             }
             populateSelect(unitSel, data, 'id', u => {
-                let label = u.unit_number;
+                const config = u.configuration || u.unit_type_name;
+                let label = config ? `${u.unit_number} - ${config}` : u.unit_number;
                 if (u.status && u.status !== 'available') label += ` (${u.status})`;
                 return label;
             }, restoreUnit);
@@ -621,6 +610,33 @@
         towerSel && (towerSel.disabled = true);
         unitSel  && (unitSel.disabled  = true);
     }
+
+    // ── Duplicate primary contact check ─────────────────────────────────
+    const phoneInput = document.querySelector('#phone');
+    const phoneMsg   = document.querySelector('#phoneExistsMsg');
+    const currentWalkInId = '{{ $walkIn->exists ? $walkIn->id : '' }}';
+    let phoneCheckSeq = 0;
+
+    async function checkPhone() {
+        const seq = ++phoneCheckSeq;
+        const phone = phoneInput.value.trim();
+        phoneMsg.hidden = true;
+        if (!phone) return;
+        try {
+            const params = new URLSearchParams({ phone });
+            if (currentWalkInId) params.set('exclude', currentWalkInId);
+            const res = await fetch(`/api/walk-ins/check-phone?${params}`, { headers: { Accept: 'application/json' } });
+            if (!res.ok || seq !== phoneCheckSeq) return;
+            const data = await res.json();
+            if (data.exists) {
+                phoneMsg.textContent = `Number already exists for ${data.projects.join(', ')}.`;
+                phoneMsg.hidden = false;
+            }
+        } catch (e) { /* ignore network errors; server validates on submit */ }
+    }
+    phoneInput?.addEventListener('blur', checkPhone);
+    phoneInput?.addEventListener('input', () => { phoneMsg.hidden = true; });
+    if (phoneInput?.value) checkPhone();
 
     // ── Dirty / unsaved-changes guard ───────────────────────────────────
     let dirty = false, submitting = false;
