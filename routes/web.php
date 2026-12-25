@@ -133,6 +133,7 @@ Route::middleware('auth')->prefix('api')->group(function () {
     Route::put('/walk-ins/{walkIn}', [WalkInController::class, 'update'])->whereNumber('walkIn')->name('api.walk-ins.update');
     Route::delete('/walk-ins/{walkIn}', [WalkInController::class, 'destroy'])->whereNumber('walkIn')->name('api.walk-ins.destroy');
     Route::post('/walk-ins/{walkIn}/convert', [WalkInController::class, 'convert'])->whereNumber('walkIn')->name('api.walk-ins.convert');
+    Route::get('/walk-ins/check-phone', [WalkInController::class, 'checkPhone']);
     Route::get('/walk-ins/projects/{project}/towers', [WalkInController::class, 'towersByProject'])->whereNumber('project');
     Route::get('/walk-ins/towers/{tower}/units', [WalkInController::class, 'unitsByTower'])->whereNumber('tower');
 

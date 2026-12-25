@@ -3,6 +3,7 @@
 namespace App\Providers;
 
 use App\Support\CurrentProject;
+use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
 
@@ -21,6 +22,7 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        Paginator::defaultView('vendor.pagination.crm');
         View::composer('layouts.crm', function ($view): void {
             $currentProject = app(CurrentProject::class);
             $view->with('availableProjects', $currentProject->projects())

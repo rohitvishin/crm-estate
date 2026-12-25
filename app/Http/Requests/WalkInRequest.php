@@ -42,12 +42,13 @@ abstract class WalkInRequest extends FormRequest
             'submission_token' => [$this->creating() ? 'required' : 'prohibited', 'uuid'],
             'name' => ['required', 'string', 'max:255'],
             'visit_date' => ['required', 'date'],
-            'enquired_at' => ['required', Rule::in(config('walk_ins.enquired_at', []))],
-            'email' => ['required', 'email:rfc', 'max:255'],
+            'enquired_at' => ['nullable', Rule::in(config('walk_ins.enquired_at', []))],
+            'email' => ['nullable', 'email:rfc', 'max:255'],
             'phone' => ['required', 'string', 'max:50', 'regex:/^\+?[0-9][0-9\s().-]{7,24}$/'],
             'residential_contact' => $phoneRule,
             'office_contact' => $phoneRule,
             'residential_address' => ['required', 'string', 'max:5000'],
+            'pin_code' => ['nullable', 'string', 'regex:/^[0-9]{6}$/'],
             'office_address' => ['nullable', 'string', 'max:5000'],
             'location_preferred' => ['nullable', 'string', 'max:255'],
             'interested_in' => ['nullable', Rule::in(array_merge(['Other'], config('walk_ins.interested_in', [])))],
@@ -73,7 +74,7 @@ abstract class WalkInRequest extends FormRequest
                 Rule::exists('units', 'id')->where(fn ($query) => $query
                     ->where('organization_id', $organizationId)),
             ],
-            'reason_for_purchase' => ['required', Rule::in(config('walk_ins.reasons_for_purchase', []))],
+            'reason_for_purchase' => ['nullable', Rule::in(config('walk_ins.reasons_for_purchase', []))],
             'assigned_to' => [
                 'required',
                 Rule::exists('users', 'id')->where(fn ($query) => $query
@@ -130,9 +131,12 @@ abstract class WalkInRequest extends FormRequest
                     ->whereNull('deleted_at')
                     ->when($walkInId, fn ($query) => $query->where('id', '!=', $walkInId))
                     ->where(function ($query) use ($normalizedPhone, $email): void {
-                        $query->where('normalized_phone', $normalizedPhone)
-                            ->orWhere('phone', $this->input('phone'))
-                            ->orWhereRaw('LOWER(email) = ?', [$email]);
+                        $query->whereRaw('RIGHT(normalized_phone, 10) = ?', [substr($normalizedPhone, -10)])
+                            ->orWhere('phone', $this->input('phone'));
+
+                        if ($email !== '') {
+                            $query->orWhereRaw('LOWER(email) = ?', [$email]);
+                        }
                     })
                     ->exists();
 

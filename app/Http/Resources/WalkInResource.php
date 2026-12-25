@@ -25,6 +25,7 @@ class WalkInResource extends JsonResource
             'residential_contact' => $this->residential_contact,
             'office_contact' => $this->office_contact,
             'residential_address' => $this->residential_address,
+            'pin_code' => $this->pin_code,
             'office_address' => $this->office_address,
             'location_preferred' => $this->location_preferred,
             'interested_in' => $this->interested_in,
